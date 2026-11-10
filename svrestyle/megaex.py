@@ -65,6 +65,7 @@ BOTTOM = 872
 NAME_BOX, HP_BOX = (136, 24, 476, 97), (512, 20, 642, 98)
 TAB_BOX = (0, 14, 142, 200)                 # the Stage tab and ring: the layout's
 WORDY = 35                                  # RGB off its 15 px median: a word or rule, kept out of the fills
+STEADY_SAT = 0.3                            # HSV saturation past which the border's or window bar's mode is a splash
 ROW_MARK = 30                               # RGB off the row's 21 px median: a word, value or icon in it
 ROW_ICON_CLEAR = 2.5                        # px past a row icon's rim taken off with it (its shadow)
 ROW_BAND = (880, 913)                       # rows of the weakness row's band, between its rules
@@ -86,13 +87,15 @@ LOGO_PAD = (12, 30, 100, 100)                         # logo crop: px left of it
 LOGO_GAP, LOGO_LIMIT = 3.5, 478                       # px from the name's yellow to the logo's (prints: 2-5); x the name ends by
 LOGO_SEARCH = 8                                       # px a print's logo is looked for round where it is set
 # Pop: frame pieces that stay whole where the art crosses (name bar right of the tab, badge, weakness row to the foot)
-KEEP = [(120, 20, 703, 96), (400, 92, 733, 142), (30, 872, 703, 1024)]
+KEEP = [(120, 20, 703, 96), (400, 92, 733, 142), (30, 872, 703, 1024), (0, 14, 142, 190),
+        (120, 92, 412, 126)]           # and the Stage tab, ring and "Evolves from" strip
 PANEL_QS = np.arange(5, 96, 5)
 FIRST_TOP = {"ability": 558, "attack": 598}       # name cap top of the first block
 BLOCK_GAP = 50                                    # after a block's last line band (compose: 51)
 LONE_CENTRE = 689.5                               # a lone attack's middle (me02-013: 3 lines at 638)
 STACK_BOTTOM = 813                                # a stack ends by here (me01-036 moved up 41 to end at 813)
-ROW_ICON_SHIFT = (-0.25, 0.5)                     # px the prints' row icons sit off compose's (fitted, 16 prints)
+ROW_ICON_SHIFT = (0.0, 0.5)                       # px the prints' weakness / resistance icons sit off compose's
+RETREAT_XS = (540.2, 569.7, 598.2, 627.95, 657.5)  # the Retreat icons' centres (fitted on 12 prints: pitch ~29.25)
 ROW_ICON_R, ICON_CROP = 12.9, 36                  # their radius (fitted), the square they are lifted in
 
 
@@ -362,6 +365,9 @@ def frame_of(type_name, layout, exclude=(), printed="a"):
     steady = box((0, 0, BORDER_L, H)) | box((BORDER_R, 0, W, H)) | box((0, COPYRIGHT[1] - 3, W, H)) | box(WINDOW_BAR)
     steady &= ~box((0, 0, W, LAYOUT_ROWS))
     thave = thave & ~steady
+    # they are silver: a saturated mode there is a splash colour enough prints share (5ban's pure yellows and reds)
+    from .imaging import hsv
+    chave = chave & ~(steady & (hsv(crgb)[1] > STEADY_SAT))
     fz = frame_zone(chave)
     # chrome where the type's prints agree with it (more prints) or show nothing; the type's own where they differ
     # (Darkness's white row labels), save in the top rows, where the type's prints mix layouts: there the layout's
@@ -388,8 +394,7 @@ def frame_of(type_name, layout, exclude=(), printed="a"):
     u8 = np.clip(rgb, 0, 255).astype(np.uint8)
     marks = np.abs(rgb - cv2.medianBlur(u8, 21).astype(np.float32)).max(-1) > ROW_MARK
     slots = np.zeros((H, W), bool)
-    for x in [compose.WEAK_ICON_X, compose.RES_ICON_X] + [compose.RETREAT_X0 + compose.RETREAT_PITCH * i
-                                                         for i in range(6)]:
+    for x in [compose.WEAK_ICON_X, compose.RES_ICON_X] + list(RETREAT_XS):
         slots |= np.hypot(xx - x, yy - compose.ROW_Y) < ROW_ICON_R + ROW_ICON_CLEAR
     for b in ROW_VALUES + ROW_LABELS:
         hole |= dilate(marks & box(b), 2) & box(b)
@@ -548,8 +553,7 @@ def _row_slots(card_id):
     for side, x in (("weakness", compose.WEAK_ICON_X), ("resistance", compose.RES_ICON_X)):
         if c[side]:
             out.append((c[side]["type"], x + dx, compose.ROW_Y + dy))
-    out += [("Colorless", compose.RETREAT_X0 + compose.RETREAT_PITCH * i + dx, compose.ROW_Y + dy)
-            for i in range(c["retreat"])]
+    out += [("Colorless", RETREAT_XS[i], compose.ROW_Y + dy) for i in range(min(c["retreat"], len(RETREAT_XS)))]
     return out
 
 
@@ -607,7 +611,7 @@ def row(canvas, card, fill, exclude=()):
     dx, dy = ROW_ICON_SHIFT
     slots = [(card[s]["type"], x) for s, x in (("weakness", compose.WEAK_ICON_X), ("resistance", compose.RES_ICON_X))
              if card[s]]
-    slots += [("Colorless", compose.RETREAT_X0 + compose.RETREAT_PITCH * i) for i in range(card["retreat"])]
+    slots += [("Colorless", x - dx) for x in RETREAT_XS[:card["retreat"]]]
     n = ICON_CROP
     with layers.kind("row_icon"):
         for typ, x in slots:
@@ -734,7 +738,8 @@ def mega_layout(laid, pitch):
 
 
 def build(exclude=()):
-    """Every asset, for every type, layout and printing."""
+    """Every asset, for every type, layout and printing (the logo needs typeset configured: it lays the prints' names
+    out to find their logos)."""
     for t in TYPES + ("Fairy",):
         panel_params(t, exclude)
         for L in (0, 1, 2):
