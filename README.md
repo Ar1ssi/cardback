@@ -44,6 +44,11 @@ from it too. TCGdex ids map to TCG Live ids by rule (`swsh6-99` -> `swsh6_99`, `
 `tcg.TCGLIVE_SETS` (`sma-SV33` -> `sm11-5_102`, `swshp-SWSH055` -> `swshbsp_55`, `mep-013` -> `mebsp_13`). A card the extract lacks falls back
 to pokemontcg.io with a warning. Everything built from these scans is cached under `<cache>/tcglive/`.
 
+`SVRESTYLE_TCGLIVE_URL` (optional, with `SVRESTYLE_TCGLIVE` set to a writable folder) names a web copy of the card
+fronts laid out as `<URL>/cards/<set>/<set>_en_<NNN>.webp` (for example a public R2 bucket). A front missing from the folder
+is downloaded into it as `WebApp/assets/cards/<set>_<N>.webp`, then used like any other. It covers card scans only: `--foil`
+still needs the extract's `cardart/manifests.jsonl` and masks.
+
 ### Holofoil (`--foil`)
 
 With a TCG Live extract, `card ... --foil` also writes the card's holofoil the way TCG Live draws it: a 1024x1024
