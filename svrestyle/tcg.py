@@ -23,6 +23,9 @@ W, H = 733, 1024   # every layout constant in this package is measured at this s
 # Pokemon TCG Live extract: a folder with cardart/bundles/<set>_en_<NNN> (the game's card bundles) and/or
 # WebApp/assets/cards/<set>_<N>.webp (the same fronts, re-encoded).
 TCGLIVE = os.environ.get("SVRESTYLE_TCGLIVE")
+# Optional web copy of the extract's card fronts, laid out as <base>/cards/<set>/<set>_en_<NNN>.webp (an R2 bucket
+# or any static host). A front missing from the TCGLIVE folder is downloaded into it, as WebApp/assets/cards/<set>_<N>.webp.
+TCGLIVE_URL = os.environ.get("SVRESTYLE_TCGLIVE_URL", "").rstrip("/")
 # A TCG Live front is the 733x1024 card plus 145 px of print bleed left and right, at the pokemontcg.io scale
 # (SIFT-matched against pokemontcg.io on Sun & Moon, Sword & Shield, Scarlet & Violet and Mega Evolution cards:
 # scale 1.0000, offset 145.0 px, 0.0 px).
@@ -218,6 +221,11 @@ def tcglive_front(card_id, root=None):
                 if obj.type.name == "Texture2D" and obj.peek_name() == bundle.name:
                     return obj.read().image.convert("RGB")
     webp = Path(root, "WebApp", "assets", "cards", f"{set_id}_{number}.webp")
+    if not webp.exists() and TCGLIVE_URL:
+        try:
+            cache.fetch(f"{TCGLIVE_URL}/cards/{set_id}/{set_id}_en_{int(number):03d}.webp", webp)
+        except cache.DownloadError:
+            pass                                  # not in the bucket either: the caller falls back to pokemontcg.io
     if webp.exists():
         return Image.open(webp).convert("RGB")
     return None
