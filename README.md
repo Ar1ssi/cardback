@@ -20,6 +20,8 @@ Give it TCGdex card ids; it picks the layout from the card:
   becomes the Mega Evolution Basic Energy of its type with its own set code and number in the footer; a Special Energy
   keeps its art in the window of a Mega Evolution Special Energy, with its text reworded as the new cards say it (see
   Energy below).
+- And the other way: **Scarlet & Violet / Mega Evolution Pokemon ex** -> **XY (Generation 6) Pokemon-EX** with `--xy`
+  (see XY Pokémon-EX below; Water so far).
 
 ```sh
 pip install -r requirements.txt            # torch: --index-url https://download.pytorch.org/whl/cpu
@@ -30,6 +32,7 @@ python -m svrestyle card swsh6-99 --no-attacks          # Galarian Slowking V ->
 python -m svrestyle card swsh9-040 swsh1-138 --style panel
 python -m svrestyle card swsh3-88 sm10-19 sma-SV33      # Tyranitar, Kartana, Shiny Vault Kartana -> Mega Evolution
 python -m svrestyle card base1-91 ex3-87 dp1-114 swsh1-156   # Bill, Mr. Briney's Compassion, Speed Stadium, Air Balloon
+python -m svrestyle card svp-054 svp-132 --xy            # Greninja ex (SV promos) -> XY Pokémon-EX
 python -m unittest discover tests
 ```
 
@@ -366,6 +369,42 @@ print no type: the kind comes from the rule the text holds, else Item (with a wa
 Gill Sans has no Greek letters: a name like "Miracle Sphere α" renders with a warning and an empty box for the letter;
 edit the text in the editor.
 
+### XY Pokémon-EX (`--xy`)
+
+The other way round: `python -m svrestyle card svp-054 --xy` sets a Scarlet & Violet or Mega Evolution Pokémon ex as an
+XY-era Pokémon-EX (`xycompose.py`, frame assets in `xyframe.py`). Water only so far (the XY Water EX prints are listed
+in `xyframe.REFS`; another type needs its own prints there). Output names end `-xy-ex.png`.
+
+- **The XY EX look**, read off the prints: the illustration over the whole card; over it the name bar, the window's
+  bottom bar (a black tube with a gold line and a silver sleeve) and a panel in the type's colour under the window (x
+  30-702, down to y 995) holding the attacks, the weakness row, the "Pokémon-EX rule" box and the footer; the Pokémon's
+  effects pop out over the panel. Every print of a type shares those pieces pixel for pixel, so they are each pixel's
+  value most of the type's prints agree on (`xyframe.consensus`), each print's own name, HP, attacks, row values and
+  footer masked first, and LaMa rebuilds what every print covers. pokemontcg.io scans come in two colourings 15-20 levels
+  apart (BREAKpoint, Generations and some promos are the other one): the references are all of one, and the name bar's
+  are the six prints whose bar is the same picture (XY20's frosted plate differs). The window bar is set from the
+  colour most prints show on each of its rows.
+- **The art**: the SV frame and print come off (name bar, Stage pieces, the border's silver, window bar, the attacks'
+  dark print and cost icons, weakness row, rule box, footer) and LaMa rebuilds what they covered; the art inside the
+  SV border is then zoomed to the card's width (the XY window lands where the SV one was), so the card's own art runs to
+  its edges. The splash an SV print draws over its translucent panel (light strokes over the panel) is set over the XY
+  panel again, the rule box over it. Busy art under the text (full art, illustration rares: `xycompose.busy`) has its
+  outlined text taken off as well and no pop-out: the panel covers the lower card.
+- **Text**, measured on Greninja-EX (XY20): Gill Sans Bold names (cap 25.5) on XY's tab stops for the widest cost
+  (x 203 up to three Energy, 240 for four, 289 for five), Gill Sans body text (cap 19, 30 px lines) justified by its
+  word spaces, reminder text in Gill Sans Italic (Gill Sans Medium Italic if the fonts folder has no italic), damage
+  right at x 683. "ex" becomes "-EX" (also "Pokémon ex" in effect text) and the rule the XY Pokémon-EX rule. A
+  reference print with the same name lends its own lettering (Greninja: XY20's), else Gill Sans Bold; the EX logo,
+  the cost and weakness-row icons, the Black Star promo mark and the row's labels are XY20's (the Lightning icon
+  BREAKpoint Gyarados-EX's). HP is set in XY's own figures, lifted off four prints (`hp_glyphs`: Glaceon-EX's 170,
+  Kyogre-EX's 180, Wailord-EX's 250, Hawlucha-EX's 130), with Gill Sans Condensed Bold for a figure none prints.
+- **Stage**: no XY Pokémon-EX was a Stage card, so a Stage ex takes the XY Mega EX bar (the portrait ring and gold
+  "Evolves from" strip on the EX bar) with the regular XY Stage pieces: the pre-evolution's portrait and the STAGE
+  lettering of an XY card that evolves from the same Pokémon (Greninja: Frogadier from xy1-41).
+- **Footer**: "©year Pokémon", "Illus. …" in italic and the number; a promo prints its series and number as XY promos
+  do (svp-054 → SV054) beside the Black Star promo mark. No regulation mark (XY prints none).
+- **Not yet**: Abilities (warned and left out), Mega ex (XY's M EX layout), types other than Water, holofoil.
+
 ### Editor (GUI)
 
 ```sh
@@ -562,6 +601,9 @@ How it works, module by module:
   server, and the page.
 - `mecompose.py` - the Mega Evolution layout: art window, portrait, Pokedex line (PokeAPI), the vertical spacing of
   abilities and attacks fitted on 45 me1 cards, flavour text; text drawing is shared with `compose.py`.
+- `xyframe.py` / `xycompose.py` - Scarlet & Violet / Mega Evolution ex -> XY Pokémon-EX (`--xy`): the XY frame read
+  off XY prints (consensus of the type's prints, their own print masked), the SV print taken off the art, the XY layout
+  measured on Greninja-EX XY20 (see XY Pokémon-EX above).
 
 For Claude Code sessions on this repo the `sv-restyle` skill (`.claude/skills/sv-restyle/SKILL.md`) runs this.
 

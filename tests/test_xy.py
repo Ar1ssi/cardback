@@ -1,0 +1,145 @@
+"""Scarlet & Violet ex -> XY (Generation 6) Pokemon-EX (xycompose.py, xyframe.py): pure logic, checked against what
+real XY prints print. No network or model: TCGdex answers are mocked with the cards' own records; the text checks need
+the fonts (SVRESTYLE_FONTS).
+Run: python -m unittest discover tests"""
+import os
+import unittest
+from unittest import mock
+
+import numpy as np
+
+from svrestyle import tcg, xycompose, xyframe
+from svrestyle import typeset as ts
+
+GRENINJA_EX = {   # TCGdex svp-054
+    "category": "Pokemon", "id": "svp-054", "illustrator": "takuyoa", "localId": "054", "name": "Greninja ex",
+    "rarity": "Promo", "set": {"cardCount": {"official": 225, "total": 226}, "id": "svp", "name": "SVP Black Star Promos"},
+    "hp": 300, "types": ["Water"], "evolveFrom": "Frogadier", "stage": "Stage2", "suffix": "ex",
+    "attacks": [
+        {"cost": ["Colorless"], "name": "Stealthy Shuriken",
+         "effect": "This attack does 40 damage to 1 of your opponent's Pokémon. (Don't apply Weakness and Resistance "
+                   "for Benched Pokémon.)"},
+        {"cost": ["Water", "Water"], "name": "Torrential Slash", "damage": "120+",
+         "effect": "If your opponent's Active Pokémon already has any damage counters on it, this attack does 120 more "
+                   "damage."}],
+    "weaknesses": [{"type": "Lightning", "value": "×2"}], "retreat": 1, "regulationMark": "G",
+}
+SVP = {"id": "svp", "releaseDate": "2023-01-01", "cardCount": {"official": 225}}
+
+
+def card_of(record, set_info=SVP):
+    with mock.patch.object(tcg, "card", return_value=record), mock.patch.object(tcg, "set_info", return_value=set_info):
+        return xycompose.read_card(record["id"])
+
+
+class ReadCard(unittest.TestCase):
+    def test_greninja_ex_promo(self):
+        c = card_of(GRENINJA_EX)
+        self.assertEqual((c["name"], c["type"], c["hp"], c["stage"], c["evolves_from"]),
+                         ("Greninja", "Water", "300", 2, "Frogadier"))
+        self.assertEqual((c["number"], c["promo"], c["year"]), ("SV054", True, "2023"))   # as XY prints XY20
+        self.assertEqual(c["weakness"], {"type": "Lightning", "value": "×2"})
+        self.assertEqual(c["retreat"], 1)
+        self.assertIn("opponent’s", c["attacks"][0]["effect"])                           # curly, as printed
+
+    def test_set_number(self):
+        record = {**GRENINJA_EX, "id": "sv02-061", "localId": "61",
+                  "set": {"id": "sv02", "cardCount": {"official": 193}}}
+        c = card_of(record, {"id": "sv02", "releaseDate": "2023-06-09", "cardCount": {"official": 193}})
+        self.assertEqual((c["number"], c["promo"]), ("061/193", False))
+
+    def test_refused(self):
+        for record, why in (({**GRENINJA_EX, "name": "Greninja V", "id": "swsh8-73"}, "only Scarlet & Violet"),
+                            ({**GRENINJA_EX, "name": "Mega Greninja ex", "id": "me04-022"}, "Mega ex"),
+                            ({**GRENINJA_EX, "types": ["Fire"]}, "no XY EX references")):
+            with self.subTest(record["name"]), self.assertRaises(SystemExit) as e:
+                card_of(record)
+            self.assertIn(why, str(e.exception))
+
+    def test_xy_wording(self):
+        self.assertEqual(xycompose.xy_wording("If your Pokémon ex is Knocked Out"),
+                         "If your Pokémon-EX is Knocked Out")
+        self.assertEqual(xycompose.xy_wording("Search your deck for an Energy card."), "Search your deck for an Energy card.")
+
+
+class Layout(unittest.TestCase):
+    def test_attack_names_on_xy_tab_stops(self):
+        # Greninja-EX XY20 (costs 1, 3): 203; Kyogre-EX xy5-54 (2, 4): 240; Wailord-EX xy5-38 (5): 289
+        self.assertEqual(xycompose.name_tab([1, 3]), 203)
+        self.assertEqual(xycompose.name_tab([2, 4]), 240)
+        self.assertEqual(xycompose.name_tab([5]), 289)
+        self.assertEqual(xycompose.name_tab([1, 2]), 203)
+        self.assertEqual(xycompose.name_tab([]), 203)
+
+    def test_blocks_where_xy20_prints_them(self):
+        # XY20: Sharpshooting (3 lines) baseline 619-620, Aqua Blast (1 line) 782-783
+        first, second = xycompose.block_bases([3, 1])
+        self.assertLessEqual(abs(first - 619.5), 1)
+        self.assertLessEqual(abs(second - 782.5), 1)
+
+    def test_long_text_moves_up(self):
+        bases = xycompose.block_bases([4, 4])
+        last = bases[-1] + xycompose.NAME_TO_BODY + xycompose.BODY_PITCH * 3
+        self.assertLessEqual(last, xycompose.BLOCK_BOTTOM)
+        self.assertLess(bases[0], xycompose.BLOCK_TOP + xycompose.ATK_CAP)
+
+
+class Busy(unittest.TestCase):
+    def test_panel_and_full_art(self):
+        flat = np.full((1024, 733, 4), 255, np.float32)
+        flat[..., :3] = (120, 190, 230)
+        self.assertFalse(xycompose.busy(flat))
+        rng = np.random.default_rng(1)
+        art = flat.copy()
+        art[..., :3] = rng.uniform(0, 255, (1024, 733, 1))
+        self.assertTrue(xycompose.busy(art))
+
+
+class Shapes(unittest.TestCase):
+    def test_polygon_coverage(self):
+        a = xyframe.poly_alpha([(100, 100), (200, 100), (200, 150), (100, 150)])
+        self.assertAlmostEqual(float(a.sum()), 100 * 50, delta=60)
+        self.assertEqual(float(a[125, 150]), 1.0)
+        self.assertEqual(float(a[90, 150]), 0.0)
+
+    def test_window_bar_rows(self):
+        rows = xyframe._rows(xyframe.TUBE, 506, 535)
+        self.assertEqual(rows.shape, (29, 3))
+        np.testing.assert_allclose(rows[518 - 506], xyframe.TUBE[518])      # the gold line
+        np.testing.assert_allclose(rows[512 - 506], (8, 6, 5.5), atol=1)    # black between measured rows
+
+    def test_references_share_one_scan_colouring(self):
+        for type_name, refs in xyframe.REFS.items():
+            self.assertTrue(set(refs["bar"]) <= set(refs["basic"]) | {"xyp-XY133"}, type_name)
+            self.assertIn(xyframe.GRENINJA_EX, refs["basic"])
+
+
+@unittest.skipUnless(os.environ.get("SVRESTYLE_FONTS"), "needs the Gill Sans faces (SVRESTYLE_FONTS)")
+class Text(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        ts.configure(os.environ["SVRESTYLE_FONTS"])
+
+    def test_justified_by_word_spaces(self):
+        size = xycompose.size_for(xycompose.BODY_FACE, xycompose.BODY_CAP)
+        width = xycompose.BODY_RIGHT - xycompose.BODY_X
+        lines = xycompose.word_lines(GRENINJA_EX["attacks"][1]["effect"], width, size)
+        self.assertGreaterEqual(len(lines), 2)
+        items = xycompose.body_items(lines, size, xycompose.BODY_X, 700, width)
+        for i, line in enumerate(lines[:-1]):          # every full line ends at the right edge
+            last = [it for it in items if it["base"] == 700 + i * xycompose.BODY_PITCH][-1]
+            right = last["x"] + ts.length(last["text"], last["face"], size)
+            self.assertAlmostEqual(right, xycompose.BODY_RIGHT, delta=0.5)
+        first = [it for it in items if it["base"] == 700]
+        self.assertEqual(first[0]["x"], xycompose.BODY_X)
+
+    def test_reminder_text_is_italic(self):
+        size = xycompose.size_for(xycompose.BODY_FACE, xycompose.BODY_CAP)
+        lines = xycompose.word_lines(GRENINJA_EX["attacks"][0]["effect"], 605, size)
+        faces = {w: f for line in lines for w, f in line}
+        self.assertEqual(faces["This"], xycompose.BODY_FACE)
+        self.assertEqual(faces["(Don’t"] if "(Don’t" in faces else faces["(Don't"], xycompose.italic())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -11,6 +11,8 @@
       --no-attacks           leave out abilities and attacks (names, text, costs, damage)
       --out DIR              where PNGs go (default ./out); --debug also writes the art-cleaning mask overlay
       --foil                 also write the card's TCG Live holofoil: 1024x1024 front, white plate(s), foil.json
+      --xy                   the other way: a Scarlet & Violet / Mega Evolution Pokemon ex becomes an XY
+                             (Generation 6) Pokemon-EX (xycompose.py; Water so far)
   every command: --tcglive DIR   take scans from a Pokemon TCG Live extract (its 1024x1024 card fronts) instead of
                                  pokemontcg.io; or set SVRESTYLE_TCGLIVE. Cached apart from web scans.
 """
@@ -23,7 +25,7 @@ import warnings
 from pathlib import Path
 
 from . import (badges, cache, energy, fairy, foil, frame, inpaint, layers, lifted, megaretype, megarule, meframe,
-               oldwindow, refs, swsh, tcg, trainer, trainerframe)
+               oldwindow, refs, swsh, tcg, trainer, trainerframe, xyframe)
 from . import typeset as ts
 from .imaging import save_rgba
 
@@ -66,6 +68,8 @@ def cmd_prepare(a):
         badges.look(badge, trainer.ERA_ART[era])
     print("Trainer frames built for:", ", ".join(trainerframe.KINDS), "; older layouts:", ", ".join(oldwindow.LAYOUTS),
           "; badges:", ", ".join(badges.POOL))
+    xyframe.build_all()
+    print("XY Pokemon-EX frames (--xy) built for:", ", ".join(xyframe.REFS))
     kinds = [k for k in lifted.SOURCES if lifted.load(k) is not None]
     print("print glyphs lifted for:", ", ".join(kinds) or "none (set in Gill Sans)")
 
@@ -124,12 +128,36 @@ def render_trainer(card_id, out, want_foil=False):
     return path, foil_path
 
 
+def render_xy(card_id, out):
+    """Scarlet & Violet / Mega Evolution ex -> XY Pokemon-EX. -> PNG path."""
+    from . import xycompose
+    img, report = xycompose.compose(card_id)
+    path = out / f"{card_id}-{file_slug(report['card']['name'])}-xy-ex.png"
+    save_rgba(img, path)
+    return path
+
+
 def cmd_card(a):
     from . import mecompose
     from .compose import Options, compose
     fonts_dir(a.fonts)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    if a.xy:
+        failed = 0
+        for card_id in a.ids:
+            try:
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    path = render_xy(card_id, out)
+                notes = [str(w.message) for w in caught if "torch.jit" not in str(w.message)]
+                print(f"{card_id}: {path}" + "".join(f"\n  warning: {n}" for n in notes))
+            except (SystemExit, ValueError, cache.DownloadError) as e:
+                failed += 1
+                print(f"{card_id}: FAILED: {e}", file=sys.stderr)
+        if failed:
+            raise SystemExit(1)
+        return
     opts = Options(style=a.style, attacks=not a.no_attacks)
     suffix = ("hybrid" if a.style == "hybrid" else "panel") + ("" if opts.attacks else "-no-attacks")
     failed = 0
@@ -204,6 +232,8 @@ def main(argv=None):
     pc.add_argument("--debug", action="store_true", help="also write the art mask overlay and a JSON report")
     pc.add_argument("--foil", action="store_true", help="also write TCG Live holofoil textures (needs --tcglive): "
                                                          "1024x1024 front, white plates, <card>-foil.json")
+    pc.add_argument("--xy", action="store_true", help="Scarlet & Violet / Mega Evolution Pokemon ex -> XY (Generation 6) "
+                                                       "Pokemon-EX (Water so far)")
     pc.set_defaults(func=cmd_card)
     pg = sub.add_parser("gui", help="open the editor in your browser (served on 127.0.0.1)")
     pg.add_argument("--fonts")

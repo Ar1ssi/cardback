@@ -1,6 +1,6 @@
 ---
 name: sv-restyle
-description: Re-make older Pokemon cards in the current look. A Sword & Shield Pokemon V (any type) becomes a Scarlet & Violet "ex" card (SV frame, Gill Sans lettering, ex logo, rule box, footer; full-art "hybrid" or translucent-panel layout, with or without attack text). A regular Sun & Moon or Sword & Shield Pokemon (Basic/Stage 1/Stage 2) becomes a Mega Evolution regular card (its art in the Mega Evolution frame of its type, evolution portrait, Pokedex line, attacks, flavour text). An older Trainer (Item, Supporter, Stadium, Pokemon Tool, Sword & Shield back to Base Set) becomes a Scarlet & Violet Trainer (its art in the Gen 9 frame of its kind, text without the old rule sentences). An older Energy card (Basic Energy of the eight types and Fairy, or Special Energy such as Double Colorless Energy) becomes a Mega Evolution Energy (Basic: the type's Mega Evolution Basic Energy with the card's set code and number; Special: its art in the Mega Evolution Special Energy frame, text reworded, with its holofoil). Fairy cards (Sun & Moon, XY Basic Energy) get a Fairy look made from Psychic's, and in the editor a card can change type (regular Pokemon, restyled ex, Mega Evolution ex, Scarlet & Violet ex; Fairy included) with its costs and weakness following. Use when the user names such cards (by name or TCGdex id like swsh6-99, sm10-19) and wants them restyled, made uniform with Scarlet & Violet / Mega Evolution cards, converted to ex, or their text or attacks removed in that style.
+description: Re-make older Pokemon cards in the current look. A Sword & Shield Pokemon V (any type) becomes a Scarlet & Violet "ex" card (SV frame, Gill Sans lettering, ex logo, rule box, footer; full-art "hybrid" or translucent-panel layout, with or without attack text). A regular Sun & Moon or Sword & Shield Pokemon (Basic/Stage 1/Stage 2) becomes a Mega Evolution regular card (its art in the Mega Evolution frame of its type, evolution portrait, Pokedex line, attacks, flavour text). An older Trainer (Item, Supporter, Stadium, Pokemon Tool, Sword & Shield back to Base Set) becomes a Scarlet & Violet Trainer (its art in the Gen 9 frame of its kind, text without the old rule sentences). An older Energy card (Basic Energy of the eight types and Fairy, or Special Energy such as Double Colorless Energy) becomes a Mega Evolution Energy (Basic: the type's Mega Evolution Basic Energy with the card's set code and number; Special: its art in the Mega Evolution Special Energy frame, text reworded, with its holofoil). Fairy cards (Sun & Moon, XY Basic Energy) get a Fairy look made from Psychic's, and in the editor a card can change type (regular Pokemon, restyled ex, Mega Evolution ex, Scarlet & Violet ex; Fairy included) with its costs and weakness following. The other way round, `--xy` sets a Scarlet & Violet / Mega Evolution Pokemon ex as an XY (Generation 6) Pokemon-EX (Water so far). Use when the user names such cards (by name or TCGdex id like swsh6-99, sm10-19) and wants them restyled, made uniform with Scarlet & Violet / Mega Evolution cards, converted to ex, or their text or attacks removed in that style.
 ---
 
 # SV restyle: older cards -> Scarlet & Violet ex / Mega Evolution regular
@@ -83,6 +83,16 @@ Psychic Energy and its like, Fairy's made from Psychic's) with the card's name, 
 "<Word> <Type> Energy" and the type prints as its symbol, as the prints do. A custom set takes Basic and Special
 Energy.
 The simulator's deployed site must run the schema that accepts Energy before an Energy card is published there.
+
+## 3d. XY (Generation 6) Pokemon-EX: `--xy`
+`python -m svrestyle card <id> --xy` takes a Scarlet & Violet / Mega Evolution Pokemon ex (TCGdex `sv*`, `svp-*`,
+`me*`; not a Mega ex) and sets it as an XY-era Pokemon-EX; output names end `-xy-ex.png`. Use it when the user asks for
+a card "in Gen 6 / XY / Pokemon-EX style". Only Water has XY references (`xyframe.REFS`); another type is refused with
+what is missing (adding one means listing that type's regular XY EX prints of one scan colouring there). A Stage ex
+keeps its stage on the XY Mega EX bar (portrait ring, gold "Evolves from" strip) with an XY Stage card's portrait and
+STAGE lettering. Abilities are not set yet (warned). The first run builds the XY assets (about a minute: consensus of
+the prints and LaMa). Say so when showing one: XY never printed a Stage EX, promos get "SV054"-style numbers beside
+the Black Star mark, and no regulation mark is printed. See README "XY Pokémon-EX".
 
 ## 4. Check before handing over
 Holofoil: add `--foil` (needs the TCG Live extract) for `<card>-front.png`, `<card>-wp.png`, `<card>-wp-ph.png` and
