@@ -444,11 +444,49 @@ def held_bubbles(alpha, art):
     return out
 
 
+# Outlines traced by hand on a print (SV coordinates), where its shapes beat any rule: the art over the frame there
+# ("art"), and what is not ("not_art"); inside "zone" (x0, y0, x1, y1) its pop-out takes the print's own colours, which
+# the cleaning took off for the frame's or the print's (a white cuff over the bar, a blue rim among the words).
+XY133_BAND = [(94, 546), (80, 555), (66, 565), (52, 578), (40, 590), (33, 599), (31, 604), (30, 616), (30, 628),
+              (28, 638), (22, 648), (12, 653), (0, 656)]                 # the left foot's underside, its toe's rim
+XY133_RIM = [(96, 546), (104, 553), (112, 560), (120, 566), (128, 572), (136, 576), (144, 579), (152, 581),
+             (160, 582), (168, 582), (176, 581), (184, 580), (192, 578), (200, 577)]   # the cup's rim under the bubble
+HAND = {
+    "xyp-XY133": dict(
+        art=[[(0, 548), (60, 548), (88, 541)] + XY133_BAND,             # the left foot: sole, the band under it, toe
+             [(94, 546), (100, 540), (130, 545), (170, 560), (200, 566)] + XY133_RIM[::-1]],   # the cup's lower left
+        not_art=[XY133_RIM + [(200, 690), (0, 690)] + XY133_BAND[::-1]],  # the water under them, behind the panel
+        zone=(0, 495, 205, 690)),
+}
+HAND_FEATHER = 3            # px the print's colours fade into the art's round a hand-traced zone
+
+
+def by_hand(card_id, colour, alpha, art, scan):
+    """(RGB, alpha) with the card's hand-traced outlines (HAND) laid over what the rules found, the print's own colours
+    inside its zone (not over the print's own words and icons): unchanged for a card with none."""
+    hand = HAND.get(card_id)
+    if hand is None:
+        return colour, alpha
+    def cover(polygons):
+        out = np.zeros(alpha.shape, np.float32)
+        for points in polygons:
+            out = np.maximum(out, xyframe.poly_alpha(points))
+        return out
+    alpha = np.minimum(np.maximum(alpha, cover(hand["art"])), 1 - cover(hand["not_art"]))
+    x0, y0, x1, y1 = hand["zone"]
+    zone = np.zeros(alpha.shape, np.float32)
+    zone[y0:y1, x0:x1] = 1
+    own = np.clip(_zoom(_own_print(scan).astype(np.float32), cv2.INTER_LINEAR), 0, 1) > 0.5
+    zone = cv2.GaussianBlur(zone, (0, 0), HAND_FEATHER) * ~own
+    printed = np.clip(_zoom(scan[..., :3].astype(np.float32)), 0, 255)
+    return colour * (1 - zone[..., None]) + printed * zone[..., None], alpha
+
+
 def popout_layer(card_id, art):
     """(RGB, alpha) HxW on the Scarlet & Violet card: the art popping out of the XY frame (popout), laid as the art is
     (ART_ZOOM), carried to the window's art over the strips' own edge lines (BRIDGE), its legs followed across the SV
     window bar and down over the panel (grow_legs), their outlines cut there (cut_legs) with the bubbles they hold
-    (held_bubbles); its colours the art's own."""
+    (held_bubbles); its colours the art's own. Then whatever was traced by hand for the card (by_hand)."""
     from . import frame
     scan = tcg.scan(card_id)
     type_name = (tcg.card(card_id).get("types") or ["Water"])[0]
@@ -466,7 +504,7 @@ def popout_layer(card_id, art):
     alpha = held_bubbles(cut_legs(alpha, art, stood_out & near), art)
     alpha = np.maximum(alpha, fill_holes(alpha > 0.5, HOLE_MAX))
     alpha = cv2.GaussianBlur(alpha, (0, 0), 0.6)
-    return art[..., :3], alpha
+    return by_hand(card_id, art[..., :3], alpha, art, scan)
 
 
 def clean_art(card_id):

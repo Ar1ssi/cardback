@@ -500,7 +500,7 @@ class LegsAcrossTheBar(unittest.TestCase):
                      (540, 15), (540, 45), (615, 15), (625, 10),    # foot's tip, the bubble it holds; the left foot's
                      (515, 80), (545, 110)):                    # sole and toe; the wrist round the bubble
             self.assertGreater(alpha[y, x], 0.9, (y, x))
-        for y, x in ((500, 470), (500, 610), (540, 470), (650, 10), (640, 60)):    # the sky and water round them
+        for y, x in ((500, 470), (500, 610), (540, 470), (665, 10), (640, 60)):    # the sky and water round them
             self.assertLess(alpha[y, x], 0.1, (y, x))
 
     @unittest.skipUnless(os.environ.get("SVRESTYLE_CACHE"), "needs the scans' cache (SVRESTYLE_CACHE)")
@@ -510,3 +510,38 @@ class LegsAcrossTheBar(unittest.TestCase):
             self.assertTrue(xyframe.own_print(scan)[y, x], (y, x))
             self.assertFalse(xyex._own_print(scan)[y, x], (y, x))
         self.assertTrue(xyex._own_print(scan)[985, 45])        # the copyright line under it is still the print's
+
+
+class ByHand(unittest.TestCase):
+    """Outlines traced by hand on a print, over what the rules found (xyex.by_hand)."""
+    H, W = 1024, 733
+
+    def test_traced_outline_and_the_prints_colours_inside_its_zone(self):
+        scan = np.full((self.H, self.W, 4), 255, np.float32)
+        scan[..., :3] = (200, 60, 40)                          # the print
+        colour = np.full((self.H, self.W, 3), 30, np.float32)  # the cleaned art's
+        alpha = np.zeros((self.H, self.W), np.float32)
+        alpha[100:300, 100:300] = 1                            # what the rules found
+        hand = {"xyp-test": dict(art=[[(320, 120), (380, 120), (380, 180), (320, 180)]],
+                                 not_art=[[(120, 250), (280, 250), (280, 290), (120, 290)]], zone=(300, 100, 400, 200))}
+        with mock.patch.dict(xyex.HAND, hand):
+            out_colour, out_alpha = xyex.by_hand("xyp-test", colour, alpha, colour, scan)
+            same = xyex.by_hand("xyp-other", colour, alpha, colour, scan)
+        self.assertGreater(out_alpha[130:170, 330:370].min(), 0.99)     # traced in
+        self.assertLess(out_alpha[255:285, 130:270].max(), 0.01)        # traced out
+        np.testing.assert_array_equal(out_alpha[110:240, 110:290], alpha[110:240, 110:290])
+        np.testing.assert_allclose(out_colour[140:160, 340:360], np.broadcast_to([200, 60, 40], (20, 20, 3)), atol=1)
+        np.testing.assert_array_equal(out_colour[400:500, 400:500], colour[400:500, 400:500])   # out of its zone
+        self.assertIs(same[0], colour)
+        self.assertIs(same[1], alpha)
+
+    @unittest.skipUnless(os.environ.get("SVRESTYLE_CACHE"), "needs the scans' cache (SVRESTYLE_CACHE)")
+    def test_ash_greninja_ex_left_foot(self):
+        art, _ = xyex.clean_art("xyp-XY133")
+        colour, alpha = xyex.popout_layer("xyp-XY133", art)
+        for y, x in ((580, 40), (565, 140), (630, 15)):       # the band under its sole, the cup over its rim, the toe
+            self.assertGreater(alpha[y, x], 0.9, (y, x))
+        for y, x in ((575, 80), (600, 140)):                   # the water past the band, under the cup's rim
+            self.assertLess(alpha[y, x], 0.1, (y, x))
+        self.assertGreater(colour[534, 106].min(), 200)        # its white cuff, as the print has it
+        self.assertLess(art[534, 106, :3].min(), 150)          # (the cleaning took it for the bar's silver)
