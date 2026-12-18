@@ -20,6 +20,8 @@ Give it TCGdex card ids; it picks the layout from the card:
   becomes the Mega Evolution Basic Energy of its type with its own set code and number in the footer; a Special Energy
   keeps its art in the window of a Mega Evolution Special Energy, with its text reworded as the new cards say it (see
   Energy below).
+- **XY Pokemon-EX** (XY, Generations, XY Black Star Promos; Water so far) -> **Scarlet & Violet ex**, as a V is: the XY
+  frame is taken off its art (see XY Pokémon-EX -> Scarlet & Violet ex below).
 - And the other way: **Scarlet & Violet / Mega Evolution Pokemon ex** -> **XY (Generation 6) Pokemon-EX** with `--xy`
   (see XY Pokémon-EX below; Water so far).
 
@@ -33,6 +35,7 @@ python -m svrestyle card swsh9-040 swsh1-138 --style panel
 python -m svrestyle card swsh3-88 sm10-19 sma-SV33      # Tyranitar, Kartana, Shiny Vault Kartana -> Mega Evolution
 python -m svrestyle card base1-91 ex3-87 dp1-114 swsh1-156   # Bill, Mr. Briney's Compassion, Speed Stadium, Air Balloon
 python -m svrestyle card svp-054 svp-132 --xy            # Greninja ex (SV promos) -> XY Pokémon-EX
+python -m svrestyle card xyp-XY133 --style panel          # Ash-Greninja-EX (XY promo) -> Scarlet & Violet ex
 python -m unittest discover tests
 ```
 
@@ -405,6 +408,28 @@ in `xyframe.REFS`; another type needs its own prints there). Output names end `-
   do (svp-054 → SV054) beside the Black Star promo mark. No regulation mark (XY prints none).
 - **Not yet**: Abilities (warned and left out), Mega ex (XY's M EX layout), types other than Water, holofoil.
 
+### XY Pokémon-EX -> Scarlet & Violet ex
+
+An XY Pokémon-EX id (`xy*`, `xyp-XY*`, `g1-*`, `dc1-*`; Water so far) given to `card` is set as a Scarlet & Violet ex
+the way a V is (`compose.py`, both styles; `--style panel` gives the regular ex look), from its own art (`xyex.py`):
+- **The XY frame off the art**: the type's XY layers (`xyframe.py`: the name bar, and the panel with the window's
+  bottom bar, the weakness row and the rule box) are the frame pixel for pixel, so what on the print matches them
+  (within 16 levels) is frame and what differs is art popping out over it (the Pokémon's legs, bubbles), which stays.
+  The print's own words, numbers and icons (`xyframe.own_print`), the rule box, and the window bar's black, gold and
+  silver go too; LaMa rebuilds the rest (mostly the lower card, which the SV panel covers again). `--debug` writes the
+  mask.
+- **The art window laid onto the SV one**: the art is zoomed 7% about the window's middle, so the XY window (x 50-683
+  inside its side strips, y 110-506) fills the SV one (x 28-704, under the name bar to the window bar) and the XY
+  window's own frame goes under the SV border and bars.
+- **The card**: "EX" becomes "ex" (and "Pokémon-EX" in effect text "Pokémon ex"); the name as the card prints it
+  (`xyex.PRINTED_NAMES`: Ash-Greninja, which TCGdex writes without its hyphen); no regulation mark (XY printed none).
+  A promo prints its set box and a three-figure number as Scarlet & Violet promos do ("XYP EN" 133) with the Black
+  Star promo mark (`frame.promo_mark`, cut off svp-054's footer) for its rarity, and its copyright year read off the
+  print (`xyex.printed_year`: the year's last figure matched against prints of 2014-2016; TCGdex dates every XY
+  promo 2013); a set card prints its number over the set's count and two stars.
+- **Not yet**: Mega and Primal EX (their bar), types other than Water, holofoil (`--foil` says so and makes none).
+  Abilities are set as any ex's (the XY print's red badge and name go with its text).
+
 ### Editor (GUI)
 
 ```sh
@@ -601,6 +626,8 @@ How it works, module by module:
   server, and the page.
 - `mecompose.py` - the Mega Evolution layout: art window, portrait, Pokedex line (PokeAPI), the vertical spacing of
   abilities and attacks fitted on 45 me1 cards, flavour text; text drawing is shared with `compose.py`.
+- `xyex.py` - XY Pokémon-EX -> Scarlet & Violet ex: the XY frame matched off the print and LaMa, the art window laid
+  onto the SV one, the card read for `compose.py`.
 - `xyframe.py` / `xycompose.py` - Scarlet & Violet / Mega Evolution ex -> XY Pokémon-EX (`--xy`): the XY frame read
   off XY prints (consensus of the type's prints, their own print masked), the SV print taken off the art, the XY layout
   measured on Greninja-EX XY20 (see XY Pokémon-EX above).

@@ -283,6 +283,30 @@ def ability_badge():
                                                                   int(ys.max() - ys.min() + 1))
 
 
+PROMO_BOX = (154, 958, 192, 994)      # x0, y0, x1, y1 round the Black Star promo mark on svp-054's footer
+PROMO_STAR = (11.0, 4.2, 2.5)         # its black star's outer and inner radius, and the white rim round it, px
+
+
+def promo_mark():
+    """Sprite of the Scarlet & Violet Black Star promo mark (a black star, PROMO in white across it, a white rim) cut
+    off svp-054's footer: the star round the centre of its black, grown by its rim (the water splashing past it on
+    that card stays out). Reference point: its left edge, at its middle."""
+    from . import typeset as ts
+    from .imaging import grow
+    x0, y0, x1, y1 = PROMO_BOX
+    scan = tcg.scan(*refs.GRENINJA_PROMO)
+    crop = np.repeat(luminance(scan[y0:y1, x0:x1, :3])[..., None], 3, -1)    # black and white: no band showing
+    ys, xs = np.nonzero(crop[..., 0] < 70)
+    top, bottom = ys.min(), ys.max()
+    outer, inner, rim = PROMO_STAR
+    cx = x0 + (xs.min() + xs.max() + 1) / 2
+    cy = y0 + top + outer                       # the top point lies one outer radius above the centre
+    alpha = grow(ts.star(cx, cy, outer, inner), rim)[y0:y1, x0:x1]
+    cols = np.nonzero(alpha.max(0) > 0.5)[0]
+    rows = np.nonzero(alpha.max(1) > 0.5)[0]
+    return (crop, alpha, x0 + cols.min(), y0 + (rows.min() + rows.max() + 1) / 2, (x0, y0)), int(cols.max() - cols.min() + 1)
+
+
 def _ref(type_name):
     if type_name not in refs.TYPES and type_name not in refs.DERIVED:
         raise ValueError(f"no Scarlet & Violet frame for type {type_name!r} (have: {', '.join(refs.TYPES)})")

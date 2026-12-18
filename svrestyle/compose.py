@@ -381,6 +381,7 @@ def rarity_mark(symbol, x, y=980.5, scale=1.0):
 # The footer as the ex cards print it (Absol, Alakazam): the illustrator line, the card number after the set box,
 # the rarity mark after the number ("*": every symbol; a symbol's own entry overrides it). Layouts measured apart
 # pass their own (mecompose.FOOTER).
+PROMO_GAP, PROMO_Y = 7.0, 976.5          # the Black Star promo mark: px after the number, its middle (svp-054)
 FOOTER = {"illus": dict(size=15.5, xscale=0.97, x=46, base=953),
           "number": dict(gap=8.5, size=16.6, xscale=1.11, base=988),
           "rarity": {"*": dict(gap=6, base=980.5, scale=1.0)}}
@@ -459,17 +460,23 @@ def _footer(canvas, card, white_text, rarity, shift, keyline, style):
                                        x=num_x + nx, base=number["base"] + ny, xscale=number["xscale"])]),
              ink, keyline)
     num_right = num_x + ts.text_width(card["number"], ts.HEAVY_ITALIC, number["size"], number["xscale"])
-    ts.stamp(canvas, rarity_mark(rarity, num_right + mark["gap"] + rx, mark["base"] + ry, mark["scale"]),
-             mark.get("ink", ink), keyline)
+    if rarity == "promo":                    # the Black Star promo mark, as svp-054 prints it after its number
+        sprite, _ = frame.promo_mark()
+        put_sprite(canvas, sprite, num_right + PROMO_GAP + rx, PROMO_Y + ry, snap=True)
+    else:
+        ts.stamp(canvas, rarity_mark(rarity, num_right + mark["gap"] + rx, mark["base"] + ry, mark["scale"]),
+                 mark.get("ink", ink), keyline)
     ts.stamp(canvas, ts.coverage([dict(text=f"©{card['year']} Pokémon / Nintendo / Creatures / GAME FREAK",
                                        face=ts.REGULAR, size=12.6, x=367 + cx, base=1011 + cy, anchor="c")]),
              style.get("copyright_ink", COPYRIGHT_GREY))
 
 
-def compose(card_id, opts, card=None):
-    """-> (RGBA float32 733x1024, report dict). card: read_card's dict, possibly edited (default: read it)."""
+def compose(card_id, opts, card=None, art=None):
+    """-> (RGBA float32 733x1024, report dict). card: read_card's dict, possibly edited (default: read it).
+    art: the card's art with its own frame and print taken off (default: the Sword & Shield V's, clean_art; an XY
+    Pokemon-EX passes its own, xyex.clean_art)."""
     card = card or read_card(card_id)
-    art, clean_report = clean_art(card_id)
+    art, clean_report = (art, None) if art is not None else clean_art(card_id)
     printed = (tcg.card(card_id).get("types") or [card["type"]])[0]
     if card["type"] != printed:                  # the V frame's gradient behind the text, in the new type's colour
         art = swsh.retint(art, printed, card["type"])
@@ -501,6 +508,6 @@ def compose(card_id, opts, card=None):
     edge = ART_EDGE if hybrid else None
     shrink = text_block(canvas, card, fill, edge) if opts.attacks else None
     weakness_row(canvas, card, fill, edge)
-    footer(canvas, card, white_text)
+    footer(canvas, card, white_text, rarity=card.get("rarity_mark", "double"))
     return canvas, {"card": card, "name_xscale": round(name_xscale, 3), "body_scale": shrink,
                     "art_detection": clean_report}

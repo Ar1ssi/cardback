@@ -3,7 +3,7 @@
   python -m svrestyle prepare --fonts DIR            check dependencies and fonts, download and build every asset
   python -m svrestyle gui [--port 8765] --fonts DIR  editor in the browser: edit attacks, abilities, weakness...
   python -m svrestyle card ID [ID ...] --fonts DIR   render cards (TCGdex ids, e.g. swsh6-99)
-      Pokemon V become Scarlet & Violet ex cards; regular Sun & Moon / Sword & Shield Pokemon become Mega
+      Pokemon V and XY Pokemon-EX become Scarlet & Violet ex cards; regular Sun & Moon / Sword & Shield Pokemon become Mega
       Evolution regular cards; Trainers before Scarlet & Violet (Items, Supporters, Stadiums, Pokemon Tools)
       become Scarlet & Violet Trainers; Energy before Scarlet & Violet (Basic Energy, Special Energy) becomes Mega
       Evolution Energy (--style, --no-attacks and --debug are for Pokemon only; --foil also works on Energy).
@@ -25,7 +25,7 @@ import warnings
 from pathlib import Path
 
 from . import (badges, cache, energy, fairy, foil, frame, inpaint, layers, lifted, megaretype, megarule, meframe,
-               oldwindow, refs, swsh, tcg, trainer, trainerframe, xyframe)
+               oldwindow, refs, swsh, tcg, trainer, trainerframe, xyex, xyframe)
 from . import typeset as ts
 from .imaging import save_rgba
 
@@ -181,18 +181,28 @@ def cmd_card(a):
                 continue
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
-                v = is_v(card_id)
+                xy = xyex.is_xy_ex(card_id)            # an XY Pokemon-EX: set as ex like a V, from its own art
+                v = xy or is_v(card_id)
                 with layers.recording() as drawn:
-                    img, report = compose(card_id, opts) if v else mecompose.compose_card(card_id, opts.attacks)
+                    if xy:
+                        img, report = xyex.compose_card(card_id, opts)
+                    else:
+                        img, report = compose(card_id, opts) if v else mecompose.compose_card(card_id, opts.attacks)
             c = report["card"]
             slug = file_slug(c["prefix"] + " " + c["name"])
             stem = f"{card_id}-{slug}-ex-{suffix}" if v else f"{card_id}-{slug}-me" + ("" if opts.attacks else "-no-attacks")
             path = out / f"{stem}.png"
             save_rgba(img, path)
-            if a.foil:
+            if a.foil and xy:
+                print(f"{card_id}: no holofoil for an XY Pokemon-EX yet (not made)")
+            elif a.foil:
                 built = foil.build(card_id, "ex" if v else "me", img, drawn, c)
                 print(f"{card_id}: foil {foil.save(built, out, stem, card_id)}")
-            if a.debug and v:
+            if a.debug and xy:
+                scan = tcg.scan(card_id)
+                _, mask = xyex.clean_art(card_id)
+                save_rgba(swsh.overlay(scan, mask), out / f"{stem}-mask.png")
+            elif a.debug and v:
                 scan = tcg.scan(card_id)
                 mask, det = swsh.text_mask(scan)
                 save_rgba(swsh.overlay(scan, mask), out / f"{stem}-mask.png")

@@ -143,3 +143,83 @@ class Text(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------- XY Pokemon-EX -> Scarlet & Violet ex (xyex.py)
+from svrestyle import xyex  # noqa: E402
+
+ASH_GRENINJA_EX = {   # TCGdex xyp-XY133
+    "category": "Pokemon", "id": "xyp-XY133", "illustrator": "5ban Graphics", "localId": "XY133",
+    "name": "Ash Greninja EX", "rarity": "Promo", "set": {"cardCount": {"official": 211}, "id": "xyp"},
+    "hp": 170, "types": ["Water"], "suffix": "EX",
+    "attacks": [
+        {"cost": ["Water", "Colorless"], "name": "Dancing Shuriken",
+         "effect": "Flip 3 coins. This attack does 20 damage times the number of heads to 1 of your opponent's Pokémon. "
+                   "(Don't apply Weakness and Resistance for Benched Pokémon.)"},
+        {"cost": ["Water", "Water", "Colorless"], "name": "Ninja Blade", "damage": 130,
+         "effect": "This Pokémon can't use Ninja Blade during your next turn."}],
+    "weaknesses": [{"type": "Grass", "value": "×2"}], "retreat": 1,
+}
+XYP = {"id": "xyp", "releaseDate": "2013-10-12", "abbreviation": {"official": "XYP"}, "cardCount": {"official": 211}}
+
+
+def xy_card_of(record, set_info=XYP, year="2016"):
+    with mock.patch.object(tcg, "card", return_value=record), mock.patch.object(tcg, "set_info", return_value=set_info), \
+            mock.patch.object(tcg, "scan", return_value=None), mock.patch.object(xyex, "printed_year", return_value=year):
+        return xyex.read_card(record["id"])
+
+
+class FromXY(unittest.TestCase):
+    def test_ash_greninja_ex_promo(self):
+        c = xy_card_of(ASH_GRENINJA_EX)
+        self.assertEqual((c["name"], c["prefix"], c["type"], c["hp"], c["stage"]), ("Ash-Greninja", "", "Water", "170", 0))
+        # as Scarlet & Violet promos print it: set box, three-figure number, the Black Star mark; no regulation mark
+        self.assertEqual((c["set_code"], c["number"], c["rarity_mark"], c["reg_mark"]), ("XYP", "133", "promo", ""))
+        self.assertEqual(c["year"], "2016")                      # the print's, not the promo set's 2013
+        self.assertIn("opponent’s", c["attacks"][0]["effect"])
+        self.assertEqual(c["weakness"], {"type": "Grass", "value": "×2"})
+
+    def test_set_card(self):
+        record = {**ASH_GRENINJA_EX, "id": "xy5-54", "localId": "54", "name": "Kyogre EX",
+                  "set": {"id": "xy5", "cardCount": {"official": 160}}}
+        c = xy_card_of(record, {"id": "xy5", "releaseDate": "2015-02-04", "abbreviation": {"official": "PRC"},
+                                "cardCount": {"official": 160}})
+        self.assertEqual((c["name"], c["number"], c["set_code"], c["rarity_mark"], c["year"]),
+                         ("Kyogre", "054/160", "PRC", "double", "2015"))
+
+    def test_refused(self):
+        for record, why in (({**ASH_GRENINJA_EX, "name": "M Blastoise EX", "id": "xy1-30", "stage": "MEGA"}, "Mega"),
+                            ({**ASH_GRENINJA_EX, "name": "Greninja ex", "id": "svp-054"}, "only XY Pokemon-EX"),
+                            ({**ASH_GRENINJA_EX, "types": ["Fire"]}, "no XY frame")):
+            with self.subTest(record["name"]), self.assertRaises(SystemExit) as e:
+                xy_card_of(record)
+            self.assertIn(why, str(e.exception))
+
+    def test_sv_wording(self):
+        self.assertEqual(xyex.sv_wording("If your Pokémon-EX is Knocked Out"), "If your Pokémon ex is Knocked Out")
+
+    def test_is_xy_ex(self):
+        with mock.patch.object(tcg, "card", return_value={"name": "Ash Greninja EX"}):
+            self.assertTrue(xyex.is_xy_ex("xyp-XY133"))
+            self.assertFalse(xyex.is_xy_ex("swsh8-73"))
+        with mock.patch.object(tcg, "card", return_value={"name": "Greninja"}):
+            self.assertFalse(xyex.is_xy_ex("xy1-41"))
+
+    def test_printed_year(self):
+        rng = np.random.default_rng(3)
+        figures = {d: rng.uniform(0, 1, (17, 20)).astype(np.float32) for d in "456"}
+        with mock.patch.object(xyex, "_year_templates", return_value={d: [t] for d, t in figures.items()}):
+            with mock.patch.object(xyex, "_year_ink", return_value=figures["6"]):
+                self.assertEqual(xyex.printed_year(None, "2013"), "2016")
+            flat = np.full((17, 20), 0.5, np.float32)
+            flat[0, 0] = 0.6
+            with mock.patch.object(xyex, "_year_ink", return_value=flat):  # nothing stands out: the set's year
+                self.assertEqual(xyex.printed_year(None, "2013"), "2013")
+
+    def test_window_lands_on_the_sv_window(self):
+        cx, cy = xyex.ZOOM_CENTRE
+        to_sv = lambda x, c: c + (x - c) * xyex.ART_ZOOM
+        self.assertAlmostEqual(to_sv(50, cx), 28, delta=0.5)     # XY window's inner edges onto the SV border's
+        self.assertAlmostEqual(to_sv(683, cx), 704, delta=0.5)
+        self.assertLess(to_sv(110, cy), 100)                      # its top under the SV name bar
+        self.assertGreater(to_sv(506, cy), 487)                   # its bottom under the SV window bar
