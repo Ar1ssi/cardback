@@ -197,6 +197,8 @@ CUT_ITERATIONS, CUT_SEED = 8, 7
 BUBBLE_R = (25, 70)             # px: the radius of a clear bubble a leg holds across the bar (XY133's: 42-48)
 BUBBLE_CLEAR = (0.15, 0.8)      # a bubble's middle: saturation under, value over (clear water; XY133's 0.07, 0.92)
 BUBBLE_RIM = 0.75               # its rim runs out to where the edge is this share of its strongest
+HOLD_GAP = 12                   # px: a gap between a held bubble and the hand round it this wide (each side) closes
+                                # (XY133's left wrist: its white cuff and the cup's rim under the bubble)
 CONTINUE_TOL, CONTINUE_SHARE = 60, 0.5   # a shape on a strip goes on past its edge into the art: on this share of
                                          # its rows there, within CONTINUE_TOL RGB levels of the art 2-5 px past it
 HOLE_MAX = 120             # px (SV): holes a shape's alpha closes (the grain its outline left out)
@@ -402,8 +404,9 @@ def cut_legs(alpha, art, maybe=None):
 
 def held_bubbles(alpha, art):
     """alpha with the clear bubbles a leg holds across the SV window bar taken whole (Hough circles in the art,
-    BUBBLE_R): clear in the middle (BUBBLE_CLEAR), out to its rim (BUBBLE_RIM), touching a leg. Its middle is as
-    pale as the sky round it, so no cut by colour takes it; XY133's left foot holds one over the XY bar."""
+    BUBBLE_R): clear in the middle (BUBBLE_CLEAR), out to its rim (BUBBLE_RIM), touching a leg, and the hand round it
+    closed up to the leg (HOLD_GAP). Its middle is as pale as the sky round it, so no cut by colour takes it, nor the
+    white cuff by it; XY133's left foot holds one over the XY bar."""
     from . import frame
     y0, y1 = frame.BAR_Y0 - CUT_ROWS[0] - BUBBLE_R[1], frame.BAR_Y1 + CUT_ROWS[1]
     x0, x1 = frame.INNER_X0, frame.INNER_X1
@@ -433,6 +436,11 @@ def held_bubbles(alpha, art):
         bubble = np.clip(rim + 0.5 - d, 0, 1)
         bubble[:frame.BAR_Y0 - 6] = 0
         out = np.maximum(out, bubble.astype(np.float32))
+        # the hand round it: what lies between the bubble and the leg that holds it (a cuff, the cup's rim) closes
+        held = cv2.morphologyEx((out > 0.5).astype(np.uint8), cv2.MORPH_CLOSE,
+                                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * HOLD_GAP + 1, 2 * HOLD_GAP + 1))) > 0
+        hand = held & (d < rim + 2 * HOLD_GAP) & (yy >= frame.BAR_Y0 - 6)
+        out = np.maximum(out, hand.astype(np.float32))
     return out
 
 

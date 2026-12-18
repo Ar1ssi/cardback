@@ -434,7 +434,7 @@ lower art behind the text), from its own art (`xyex.py`):
   colour alone takes a leg's pale side for the sky and leaves the bar showing through its highlights; what stood out from the print's frame next to a leg may be leg too (XY133's left foot's pale sole, taken
   off with the bar's colours), and a clear
   bubble a leg holds across the bar comes whole (`xyex.held_bubbles`: a Hough circle, clear inside, its rim on a leg;
-  XY133's left foot holds one over its own bar). It all goes over the border, window bar and panel, under the
+  XY133's left foot holds one over its own bar), with the hand round it closed up to the leg (its white cuff). It all goes over the border, window bar and panel, under the
   name bar, rule box and words; nothing lying alone on the panel is taken (the art seen through it, bubbles the text
   and rule box would cut into scraps).
 - **Water round the panel**: Scarlet & Violet Water ex prints splash water over their border round the panel, and the

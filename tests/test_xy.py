@@ -478,13 +478,28 @@ class LegsAcrossTheBar(unittest.TestCase):
         self.assertEqual(out[500:510, 115:125].max(), 0)
         self.assertEqual(out[500:510, 595:605].max(), 0)
 
+    def test_the_hand_round_a_held_bubble_closes(self):
+        art = self.art()
+        yy, xx = np.mgrid[:self.H, :self.W]
+        d = np.hypot(xx - 250, yy - 505)
+        art[d < 45, :3] = (238, 242, 246)
+        art[(d >= 42) & (d < 46), :3] = (90, 150, 210)
+        alpha = np.zeros((self.H, self.W), np.float32)
+        alpha[440:575, 300:340] = 1
+        alpha[500:515, 300:312] = 0                             # by the bubble: its cuff, taken for the sky
+        alpha[555:565, 300:316] = 0                             # away from it
+        out = xyex.held_bubbles(alpha, art)
+        self.assertGreater(out[502:513, 302:310].min(), 0.9)    # closed
+        self.assertEqual(out[557:563, 302:314].max(), 0)        # left as it is
+
     @unittest.skipUnless(os.environ.get("SVRESTYLE_CACHE"), "needs the scans' cache (SVRESTYLE_CACHE)")
     def test_ash_greninja_ex_legs_and_bubble(self):
         art, _ = xyex.clean_art("xyp-XY133")
         _, alpha = xyex.popout_layer("xyp-XY133", art)
         for y, x in ((492, 520), (500, 318), (505, 141),      # the middle foot's top across the bar, the left
-                     (540, 15), (540, 45), (615, 15), (625, 10)):   # foot's tip, the bubble it holds; the left
-            self.assertGreater(alpha[y, x], 0.9, (y, x))        # foot's sole and its toe, over the border and panel
+                     (540, 15), (540, 45), (615, 15), (625, 10),    # foot's tip, the bubble it holds; the left foot's
+                     (515, 80), (545, 110)):                    # sole and toe; the wrist round the bubble
+            self.assertGreater(alpha[y, x], 0.9, (y, x))
         for y, x in ((500, 470), (500, 610), (540, 470), (650, 10), (640, 60)):    # the sky and water round them
             self.assertLess(alpha[y, x], 0.1, (y, x))
 
