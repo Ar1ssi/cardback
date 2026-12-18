@@ -439,8 +439,10 @@ lower art behind the text), from its own art (`xyex.py`):
   the rules found by `xyex.by_hand`): shapes added, shapes that alone decide within 14 px of them (from the window bar
   down, inside the border), shapes cleared, and zones where the pop-out takes the print's own colours (a traced shape's
   even where the print's ink test took it for words). XY133's left foot (its sole, the band under it and its toe, the
-  cup under the bubble down to its rim, the water past them cleared) and its other leg (the middle foot and the right
-  leg down to its point) are traced so: the cleaning had taken the cuff and the rim for the bar's and the print's. It all goes over the border, window bar and panel, under the
+  cup under the bubble down to its rim, the water past them cleared), its other leg (the middle foot and the right
+  leg down to its point) and its hand's connector (the stem, its rounded foot and the arm on to the middle foot,
+  which the SV window bar lying higher than the XY one hid) are traced so: the cleaning had taken the cuff and the
+  rim for the bar's and the print's. It all goes over the border, window bar and panel, under the
   name bar, rule box and words; nothing lying alone on the panel is taken (the art seen through it, bubbles the text
   and rule box would cut into scraps).
 - **Water round the panel**: Scarlet & Violet Water ex prints splash water over their border round the panel, and the

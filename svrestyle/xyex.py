@@ -460,10 +460,15 @@ XY133_LEAF = [(505, 495), (507, 488), (513, 484), (520, 485), (530, 491), (540, 
 XY133_RIGHT_LEG = [(641, 470), (642, 480), (642, 500), (640, 520), (637, 540), (633, 560), (630, 576), (627, 587),
                    (633, 581), (640, 571), (650, 559), (658, 547), (666, 536), (673, 527), (679, 519), (686, 507),
                    (690, 499), (694, 490), (698, 481), (702, 473), (704, 470)]   # down to its point, by XY's bracket
+XY133_HAND = [(290, 481), (505, 481), (510, 505), (500, 508), (490, 509), (470, 511), (450, 512), (440, 520),
+              (420, 523), (400, 518), (390, 510), (380, 506), (370, 502), (350, 500), (336, 499), (290, 495)]   # its stem
+              # and joint, its rounded foot, the arm on to the middle foot and the body over the left foot's tip, under
+              # the SV bar (the XY one was lower)
 HAND = {
     "xyp-XY133": dict(
         art=[[(0, 548), (60, 548), (88, 541)] + XY133_BAND,             # the left foot: sole, the band under it, toe
-             [(94, 546), (100, 540), (130, 545), (170, 560), (200, 566)] + XY133_RIM[::-1]],   # the cup's lower left
+             [(94, 546), (100, 540), (130, 545), (170, 560), (200, 566)] + XY133_RIM[::-1],   # the cup's lower left
+             XY133_HAND],
         alone=[XY133_LEAF, XY133_RIGHT_LEG],
         not_art=[XY133_RIM + [(200, 690), (0, 690)] + XY133_BAND[::-1]],  # the water under them, behind the panel
         zones=[(0, 495, 205, 690), (495, 478, 600, 598), (620, 478, 704, 596)]),
@@ -485,7 +490,6 @@ def by_hand(card_id, colour, alpha, art, scan):
         for points in polygons:
             out = np.maximum(out, xyframe.poly_alpha(points))
         return out
-    alpha = np.maximum(alpha, cover(hand.get("art", [])))
     alone = cover(hand.get("alone", []))
     if alone.any():
         reach = cv2.dilate((alone > 0).astype(np.uint8),
@@ -493,6 +497,7 @@ def by_hand(card_id, colour, alpha, art, scan):
         reach[:frame.BAR_Y0 - 6] = False                         # above: the window, where the art shows anyway
         reach[:, :frame.INNER_X0] = reach[:, frame.INNER_X1:] = False    # the border keeps what the rules found
         alpha = np.where(reach, alone, alpha)
+    alpha = np.maximum(alpha, cover(hand.get("art", [])))       # after: a shape added is not cleared by one's margin
     alpha = np.minimum(alpha, 1 - cover(hand.get("not_art", [])))
     zone = np.zeros(alpha.shape, np.float32)
     for x0, y0, x1, y1 in hand.get("zones", []):

@@ -500,7 +500,7 @@ class LegsAcrossTheBar(unittest.TestCase):
                      (540, 15), (540, 45), (615, 15), (625, 10),    # foot's tip, the bubble it holds; the left foot's
                      (515, 80), (545, 110)):                    # sole and toe; the wrist round the bubble
             self.assertGreater(alpha[y, x], 0.9, (y, x))
-        for y, x in ((500, 470), (500, 610), (540, 470), (665, 10), (640, 60)):    # the sky and water round them
+        for y, x in ((530, 470), (500, 610), (540, 470), (665, 10), (640, 60)):    # the sky and water round them
             self.assertLess(alpha[y, x], 0.1, (y, x))
 
     @unittest.skipUnless(os.environ.get("SVRESTYLE_CACHE"), "needs the scans' cache (SVRESTYLE_CACHE)")
@@ -555,6 +555,16 @@ class ByHand(unittest.TestCase):
         np.testing.assert_array_equal(out_alpha[:frame.BAR_Y0 - 6], alpha[:frame.BAR_Y0 - 6])   # the window too
         np.testing.assert_allclose(out_colour[520:560, 345:375], np.broadcast_to([200, 60, 40], (40, 30, 3)), atol=1)
 
+    def test_a_shape_added_is_not_cleared_by_ones_margin(self):
+        scan = np.full((self.H, self.W, 4), 255, np.float32)
+        colour = np.full((self.H, self.W, 3), 30, np.float32)
+        alpha = np.zeros((self.H, self.W), np.float32)
+        leg = [(330, 500), (390, 500), (390, 580), (330, 580)]
+        arm = [(250, 520), (332, 520), (332, 530), (250, 530)]   # an arm traced on into the leg
+        with mock.patch.dict(xyex.HAND, {"xyp-test": dict(alone=[leg], art=[arm])}):
+            _, out_alpha = xyex.by_hand("xyp-test", colour, alpha, colour, scan)
+        self.assertGreater(out_alpha[522:528, 252:330].min(), 0.99)       # inside the leg's margin, kept
+
     def test_a_traced_shape_takes_the_prints_colours_over_its_ink_test(self):
         scan = np.full((self.H, self.W, 4), 255, np.float32)
         scan[..., :3] = (200, 60, 40)
@@ -571,9 +581,11 @@ class ByHand(unittest.TestCase):
         from svrestyle.imaging import luminance
         art, _ = xyex.clean_art("xyp-XY133")
         colour, alpha = xyex.popout_layer("xyp-XY133", art)
-        for y, x in ((530, 525), (583, 585), (580, 631)):     # the middle foot's pale side and tip, the leg's point
-            self.assertGreater(alpha[y, x], 0.9, (y, x))
-        for y, x in ((536, 515), (580, 620), (540, 610)):     # the bar's gold by it, the water by the point, between
+        for y, x in ((530, 525), (583, 585), (580, 631),      # the middle foot's pale side and tip, the leg's point;
+                     (515, 420), (500, 470), (490, 320)):       # the hand's connector over the bar: its stem's foot,
+            self.assertGreater(alpha[y, x], 0.9, (y, x))        # the arm on, the body over the left foot's tip
+        for y, x in ((536, 515), (580, 620), (540, 610),      # the bar's gold by it, the water by the point, between,
+                     (530, 420), (510, 497)):                   # the sky under the connector and the arm
             self.assertLess(alpha[y, x], 0.1, (y, x))
         lum = lambda img, y, x: float(luminance(img[y, x][None, None, :3])[0, 0])
         self.assertLess(lum(colour, 580, 631), 130)            # its point as dark as the print has it
