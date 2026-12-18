@@ -384,7 +384,8 @@ def cut_legs(alpha, art, maybe=None):
         rise = cv2.dilate(seed, np.ones((CUT_RISE, 1), np.uint8), anchor=(0, CUT_RISE - 1)) > 0
         hint = maybe[y0:y1, x0:x1] & mine[y0:y1, x0:x1] if maybe is not None else np.zeros(seed.shape, bool)
         mask = np.full(seed.shape, cv2.GC_PR_BGD, np.uint8)
-        mask[~(cv2.dilate((seed > 0) | hint, disc(CUT_FAR)) > 0) & ~rise] = cv2.GC_BGD
+        near = cv2.dilate(((seed > 0) | hint).astype(np.uint8), disc(CUT_FAR)) > 0    # uint8: OpenCV 5 takes no bool
+        mask[~near & ~rise] = cv2.GC_BGD
         mask[(seed > 0) | hint] = cv2.GC_PR_FGD
         mask[cv2.erode((a > 0.9).astype(np.uint8), disc(3)) > 0] = cv2.GC_FGD
         cv2.setRNGSeed(CUT_SEED)                                 # its colour models start from k-means: the same cut
