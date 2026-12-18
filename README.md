@@ -427,7 +427,10 @@ lower art behind the text), from its own art (`xyex.py`):
   and a bubble coming in from the card's edge, are set over the border; a shape on a strip counts when it goes on into
   the art past the strip's edge, not when it is art seen through the strip. A leg over the XY window bar is followed
   up across the SV one, which lies higher on the art, and down to its tip, through the leg's own colours (not the sky
-  behind it, the water round it or the water's streaks). It all goes over the border, window bar and panel, under the
+  behind it, the water round it or the water's streaks); GrabCut then redraws its outline there (`xyex.cut_legs`), as
+  colour alone takes a leg's pale side for the sky and leaves the bar showing through its highlights, and a clear
+  bubble a leg holds across the bar comes whole (`xyex.held_bubbles`: a Hough circle, clear inside, its rim on a leg;
+  XY133's left foot holds one over its own bar). It all goes over the border, window bar and panel, under the
   name bar, rule box and words; nothing lying alone on the panel is taken (the art seen through it, bubbles the text
   and rule box would cut into scraps).
 - **Water round the panel**: Scarlet & Violet Water ex prints splash water over their border round the panel, and the

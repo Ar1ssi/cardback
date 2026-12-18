@@ -387,3 +387,59 @@ class WaterUnderThePanel(unittest.TestCase):
         self.assertGreater(lum(out, *band).std(), lum(art, *band).std() + 10)    # its splash by the left edge
         change = float(np.abs(lum(out, *middle) - lum(art, *middle)).mean())
         self.assertTrue(3 < change < 20, change)                                  # faint behind the text
+
+
+class LegsAcrossTheBar(unittest.TestCase):
+    """The legs' outlines across the SV window bar (xyex.cut_legs) and the bubbles they hold (xyex.held_bubbles)."""
+    H, W = 1024, 733
+    SKY, WATER, BLUE = (245, 245, 248), (150, 200, 235), (30, 90, 180)
+
+    def art(self):
+        from svrestyle import frame
+        art = np.empty((self.H, self.W, 4), np.float32)
+        art[..., 3] = 255
+        art[:frame.BAR_Y1 + 4, :, :3] = self.SKY
+        art[frame.BAR_Y1 + 4:, :, :3] = self.WATER
+        art[440:575, 300:340, :3] = self.BLUE                   # a leg down across the bar
+        return art
+
+    def test_the_cut_follows_the_leg(self):
+        from svrestyle import frame
+        alpha = np.zeros((self.H, self.W), np.float32)
+        alpha[440:550, 300:340] = 1                             # what its colours gave: short of its tip ...
+        alpha[495:510, 312:340] = 0                             # ... and a notch across it
+        out = xyex.cut_legs(alpha, self.art())
+        self.assertGreater(out[497:508, 316:336].min(), 0.9)    # the notch closed
+        self.assertGreater(out[552:572, 305:335].min(), 0.9)    # on to its tip
+        self.assertLess(out[frame.BAR_Y0:frame.BAR_Y1, 360:].max(), 0.05)                  # not the sky
+        self.assertLess(out[540:, 360:].max(), 0.05)            # nor the water
+        np.testing.assert_array_equal(out[:frame.BAR_Y0 - 6], alpha[:frame.BAR_Y0 - 6])  # the window as it was
+
+    def test_a_clear_bubble_a_leg_holds_comes_whole(self):
+        from svrestyle import frame
+        art = self.art()
+        yy, xx = np.mgrid[:self.H, :self.W]
+
+        def bubble(cx, colour):
+            d = np.hypot(xx - cx, yy - 505)
+            art[d < 45, :3] = colour
+            art[(d >= 42) & (d < 46), :3] = (90, 150, 210)      # its rim
+        bubble(250, (238, 242, 246))                            # held: the leg at its rim
+        bubble(120, (238, 242, 246))                            # loose
+        bubble(600, (40, 100, 200))                             # not clear water
+        alpha = np.zeros((self.H, self.W), np.float32)
+        alpha[440:575, 300:340] = 1
+        out = xyex.held_bubbles(alpha, art)
+        self.assertGreater(out[frame.BAR_Y0 + 5:frame.BAR_Y1 - 5, 230:270].min(), 0.9)    # across the bar
+        self.assertGreater(out[535:545, 240:260].min(), 0.9)                               # and under it
+        self.assertEqual(out[500:510, 115:125].max(), 0)
+        self.assertEqual(out[500:510, 595:605].max(), 0)
+
+    @unittest.skipUnless(os.environ.get("SVRESTYLE_CACHE"), "needs the scans' cache (SVRESTYLE_CACHE)")
+    def test_ash_greninja_ex_legs_and_bubble(self):
+        art, _ = xyex.clean_art("xyp-XY133")
+        _, alpha = xyex.popout_layer("xyp-XY133", art)
+        for y, x in ((492, 520), (500, 318), (505, 141)):     # the middle foot's top across the bar, the left
+            self.assertGreater(alpha[y, x], 0.9, (y, x))        # foot's tip, the bubble it holds
+        for y, x in ((500, 470), (500, 610), (540, 470)):      # the sky and water round them
+            self.assertLess(alpha[y, x], 0.1, (y, x))

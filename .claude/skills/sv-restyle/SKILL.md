@@ -107,7 +107,8 @@ over its own (svp-054's, `frame.border_splash`), which shows faintly through the
 (`xyex.panel_water`). Only Water; Mega and
 Primal EX are refused; no holofoil yet. Promos print "XYP EN" and a three-figure number with the Black Star mark,
 their copyright year read off the print. Check the art's edges (the XY window's frame should be gone), what runs over
-the border and window bar (whole shapes, legs across the bar to their tips, no scraps on the panel), the water round
+the border and window bar (whole shapes: legs across the bar to their tips with clean outlines, no bar showing
+through them, a bubble a leg holds whole; no scraps on the panel), the water round
 the panel (no hard edge where it comes in or round the copyright line; faint behind the text) and the footer.
 
 ## 4. Check before handing over

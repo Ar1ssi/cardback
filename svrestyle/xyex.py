@@ -171,6 +171,13 @@ GROW_DOWN = 80                  # ... across the SV window bar and down to this 
 LEG_SAT, LEG_VAL = 0.5, 0.8     # ... like a leg's under the bar: saturated, not light (the water round it is lighter)
 STREAK, NOTCH = 5, 7            # px: runs off a leg thinner than STREAK are the water's streaks; gaps across it narrower
                                 # than NOTCH (its highlights) close
+CUT_ROWS = (57, 98)             # px above the SV window bar and under it that GrabCut redraws a leg's outline in
+CUT_RISE, CUT_FAR = 60, 30      # px: a leg may run on up into the window this far; art farther than CUT_FAR from it is not
+                                # leg (the sky, the water)
+CUT_ITERATIONS, CUT_SEED = 8, 7
+BUBBLE_R = (25, 70)             # px: the radius of a clear bubble a leg holds across the bar (XY133's: 42-48)
+BUBBLE_CLEAR = (0.15, 0.8)      # a bubble's middle: saturation under, value over (clear water; XY133's 0.07, 0.92)
+BUBBLE_RIM = 0.75               # its rim runs out to where the edge is this share of its strongest
 CONTINUE_TOL, CONTINUE_SHARE = 60, 0.5   # a shape on a strip goes on past its edge into the art: on this share of
                                          # its rows there, within CONTINUE_TOL RGB levels of the art 2-5 px past it
 HOLE_MAX = 120             # px (SV): holes a shape's alpha closes (the grain its outline left out)
@@ -316,10 +323,78 @@ def grow_legs(alpha, art, band, cols):
     return out
 
 
+def cut_legs(alpha, art):
+    """alpha with the legs' outlines across the SV window bar and down to their tips redrawn by GrabCut on the art
+    (CUT_ROWS round the bar, inside the border): from what grow_legs found (the leg for sure where it is solid, maybe
+    where it is not), up into the window (CUT_RISE), and not the art farther off (CUT_FAR). Colour alone takes a leg's
+    pale side for the sky or the water round it and leaves the bar showing through its highlights; the cut follows its
+    outline."""
+    from . import frame
+    y0, y1 = frame.BAR_Y0 - CUT_ROWS[0], frame.BAR_Y1 + CUT_ROWS[1]
+    x0, x1 = frame.INNER_X0, frame.INNER_X1
+    a = alpha[y0:y1, x0:x1]
+    seed = (a > 0.3).astype(np.uint8)
+    if not seed.any():
+        return alpha
+
+    def disc(r):
+        return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    rise = cv2.dilate(seed, np.ones((CUT_RISE, 1), np.uint8), anchor=(0, CUT_RISE - 1)) > 0
+    mask = np.full(a.shape, cv2.GC_PR_BGD, np.uint8)
+    mask[~(cv2.dilate(seed, disc(CUT_FAR)) > 0) & ~rise] = cv2.GC_BGD
+    mask[seed > 0] = cv2.GC_PR_FGD
+    mask[cv2.erode((a > 0.9).astype(np.uint8), disc(3)) > 0] = cv2.GC_FGD
+    img = cv2.cvtColor(np.clip(art[y0:y1, x0:x1, :3], 0, 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
+    cv2.setRNGSeed(CUT_SEED)                                     # its colour models start from k-means: the same cut
+    cv2.grabCut(img, mask, None, np.zeros((1, 65)), np.zeros((1, 65)), CUT_ITERATIONS, cv2.GC_INIT_WITH_MASK)
+    legs = cv2.GaussianBlur(((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD)).astype(np.float32), (0, 0), 0.8)
+    out = alpha.copy()
+    rows = slice(frame.BAR_Y0 - 6 - y0, None)                     # above: the window, where the art shows anyway
+    out[y0:y1, x0:x1][rows] = legs[rows]
+    return out
+
+
+def held_bubbles(alpha, art):
+    """alpha with the clear bubbles a leg holds across the SV window bar taken whole (Hough circles in the art,
+    BUBBLE_R): clear in the middle (BUBBLE_CLEAR), out to its rim (BUBBLE_RIM), touching a leg. Its middle is as
+    pale as the sky round it, so no cut by colour takes it; XY133's left foot holds one over the XY bar."""
+    from . import frame
+    y0, y1 = frame.BAR_Y0 - CUT_ROWS[0] - BUBBLE_R[1], frame.BAR_Y1 + CUT_ROWS[1]
+    x0, x1 = frame.INNER_X0, frame.INNER_X1
+    rgb = np.clip(art[..., :3], 0, 255).astype(np.float32)
+    grey = cv2.GaussianBlur(cv2.cvtColor(rgb.astype(np.uint8), cv2.COLOR_RGB2GRAY), (0, 0), 2)
+    circles = cv2.HoughCircles(grey[y0:y1, x0:x1], cv2.HOUGH_GRADIENT, dp=1, minDist=40, param1=90, param2=30,
+                               minRadius=BUBBLE_R[0], maxRadius=BUBBLE_R[1])
+    if circles is None:
+        return alpha
+    _, sat, val = hsv(rgb)
+    edge = np.hypot(cv2.Sobel(grey.astype(np.float32), cv2.CV_32F, 1, 0), cv2.Sobel(grey.astype(np.float32), cv2.CV_32F, 0, 1))
+    yy, xx = np.mgrid[0:H, 0:W]
+    out = alpha.copy()
+    for cx, cy, r in circles[0]:
+        cx, cy = cx + x0, cy + y0
+        if not (cy - r < frame.BAR_Y1 and cy + r > frame.BAR_Y0):           # not across the bar
+            continue
+        d = np.hypot(xx - cx, yy - cy)
+        middle = d < 0.8 * r
+        if sat[middle].mean() >= BUBBLE_CLEAR[0] or val[middle].mean() <= BUBBLE_CLEAR[1]:
+            continue                                                         # not clear water
+        rings = {rr: float(edge[(d >= rr - 0.5) & (d < rr + 0.5)].mean()) for rr in range(int(r), int(r) + 15)}
+        peak = max(rings.values())
+        rim = max(rr for rr, e in rings.items() if e >= BUBBLE_RIM * peak)
+        if not (out[(d >= rim) & (d < rim + 6)] > 0.5).any():                 # no leg holds it
+            continue
+        bubble = np.clip(rim + 0.5 - d, 0, 1)
+        bubble[:frame.BAR_Y0 - 6] = 0
+        out = np.maximum(out, bubble.astype(np.float32))
+    return out
+
+
 def popout_layer(card_id, art):
     """(RGB, alpha) HxW on the Scarlet & Violet card: the art popping out of the XY frame (popout), laid as the art is
     (ART_ZOOM), carried to the window's art over the strips' own edge lines (BRIDGE), its legs followed across the SV
-    window bar and down over the panel (grow_legs); its colours the art's own."""
+    window bar and down over the panel (grow_legs), their outlines cut there (cut_legs) with the bubbles they hold
+    (held_bubbles); its colours the art's own."""
     from . import frame
     scan = tcg.scan(card_id)
     shape = popout(scan, (tcg.card(card_id).get("types") or ["Water"])[0]).astype(np.float32)
@@ -329,6 +404,7 @@ def popout_layer(card_id, art):
     bridged = cv2.dilate((alpha > 0.5).astype(np.uint8), np.ones((1, 2 * BRIDGE + 1), np.uint8)) > 0
     alpha[near & bridged] = 1.0
     alpha = grow_legs(alpha, art, (frame.BAR_Y0 - 6, frame.BAR_Y1 + 4), (frame.INNER_X0, frame.INNER_X1))
+    alpha = held_bubbles(cut_legs(alpha, art), art)
     alpha = np.maximum(alpha, fill_holes(alpha > 0.5, HOLE_MAX))
     alpha = cv2.GaussianBlur(alpha, (0, 0), 0.6)
     return art[..., :3], alpha
