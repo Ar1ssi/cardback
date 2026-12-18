@@ -10,7 +10,7 @@ from unittest import mock
 
 import numpy as np
 
-from svrestyle import ace, badges, cli, edit, gui, oldwindow, trainer, trainerframe
+from svrestyle import ace, badges, cli, edit, gui, oldwindow, trainer, trainerframe, zgx
 
 
 def tcgdex(**over):
@@ -225,9 +225,9 @@ class ReadCard(unittest.TestCase):
                    tcgdex(id="bw7-137", rarity="Rare"), tcgdex(name="Super Scoop Up ◇"),
                    # xy10-94 Chaos Tower
                    tcgdex(id="xy10-94", effect="Choose which way this card faces before you play it."),
-                   # sm11-195 Flyinium Z (TCGdex text)
-                   tcgdex(id="sm11-195", trainerType="Tool", effect="If the Pokémon this card is attached to has the Air "
-                          "Slash attack, it can use the GX attack on this card."),
+                   # a GX-attack Z-Crystal whose attack TCGdex lost: nothing to convert
+                   tcgdex(id="sm11-195", trainerType="Tool", set={"id": "sm11"}, effect="If the Pokémon this card is "
+                          "attached to has the Air Slash attack, it can use the GX attack on this card."),
                    tcgdex(id="cel25cc-CC006", set={"id": "cel25cc"}), tcgdex(id="zz9-1", set={"id": "zz9"})]
         for record in refused:
             with self.subTest(record["id"], name=record["name"], rarity=record["rarity"]), \
@@ -235,14 +235,17 @@ class ReadCard(unittest.TestCase):
                 read(record)
         with self.assertRaises(SystemExit):                 # A1-216: a TCG Pocket card
             read(tcgdex(id="A1-216", set={"id": "A1"}), dict(SET, serie={"id": "tcgp"}))
-        with self.assertRaises(SystemExit):                 # xy4-97 (TCGdex name)
-            read(tcgdex(id="xy4-97", name="Head Ringer Team Flare Hyper Gear", trainerType="Tool", set={"id": "xy4"}))
 
     def test_team_flare_gear_label_leaves_the_name(self):
         # xy4-102 (TCGdex name): the print sets "Team Flare Gear" beside the name
         card = read(tcgdex(id="xy4-102", name="Robo Substitute Team Flare Gear", trainerType="Item",
                            set={"id": "xy4"}, effect="Draw a card."))
         self.assertEqual(card["name"], "Robo Substitute")
+        # xy4-97 Head Ringer: Team Flare Hyper Gear converts as a plain Pokemon Tool, its rule box dropped
+        card = read(tcgdex(id="xy4-97", name="Head Ringer Team Flare Hyper Gear", trainerType="Tool",
+                           set={"id": "xy4"}, effect="The Retreat Cost of the Pokémon this card is attached to is "
+                                                     "Colorless more."))
+        self.assertEqual((card["name"], card["kind"]), ("Head Ringer", "Tool"))
 
     def test_tcgdex_typo(self):
         # ecard2-121 Fighting Cube 01 prints "may"
@@ -542,6 +545,17 @@ BELT = dict(id="sv05-154", localId="154", name="Maximum Belt", trainerType="Tool
 SV5 = {"cardCount": {"official": 162}, "releaseDate": "2024-03-22", "abbreviation": {"official": "TEF"}}
 
 
+# sm11-195 and sm11-203 as TCGdex writes them: the GX attack in the card's text
+FLYINIUM = ("If the Pokémon this card is attached to has the Air Slash attack, it can use the GX attack on this card. "
+            "(You still need the necessary Energy to use this attack.)\n\nColorlessColorlessColorlessColorless Speeding "
+            "Skystrike GX 180\nPrevent all effects of attacks, including damage, done to this Pokémon during your "
+            "opponent’s next turn. (You can’t use more than 1 GX attack in a game.)")
+NORMALIUM = ("If the Pokémon this card is attached to has the Tackle attack, it can use the GX attack on this card. "
+             "(You still need the necessary Energy to use this attack.)\n\nColorlessColorlessColorlessColorless "
+             "Barreling Blitz GX 200+\nFlip a coin until you get tails. This attack does 40 more damage for each "
+             "heads. (You can’t use more than 1 GX attack in a game.)")
+
+
 def ace_card(**over):
     """sv05-154 Maximum Belt as read."""
     return read(tcgdex(**{**BELT, **over}), SV5)
@@ -574,6 +588,110 @@ class AceSpec(unittest.TestCase):
         self.assertEqual([(a["cost"], a["name"], a["damage"]) for a in card["attacks"]],
                          [(["Grass", "Grass", "Colorless"], "G Booster", "200")])
         self.assertIsNot(card["attacks"][0]["cost"], trainer.LENT_ATTACKS["bw10-92"]["cost"])
+
+    def test_z_crystals_read_as_gx_attack_tools_their_attack_plain_in_the_data(self):
+        # sm11-195 Flyinium Z: Air Slash (TCGdex text: the attack written into the card's). Its switches (zgx.py):
+        # a GX attack (on), the ACE SPEC frame (off): a Gen 9 Pokemon Tool of the print's rarity
+        card = self.card(id="sm11-195", localId="195", name="Flyinium Z: Air Slash", trainerType="Tool",
+                         rarity="Uncommon", set={"id": "sm11"}, effect=FLYINIUM)
+        self.assertEqual((card["gx"], card["ace_spec"], card["ace_convert"], card["ace"], card["kind"], card["era"],
+                          card["rarity"]), (True, False, False, False, "Tool", "sm", "uncommon"))
+        self.assertNotIn("lost_zone", card)
+        self.assertEqual(card["effect"], "If the Pokémon this card is attached to has the Air Slash attack, it can use "
+                                         "the GX attack on this card. (You still need the necessary Energy to use "
+                                         "this attack.)")
+        self.assertEqual(card["attacks"], [{"cost": ["Colorless"] * 4, "name": "Speeding Skystrike", "damage": "180",
+                                            "effect": "Prevent all effects of attacks, including damage, done to this "
+                                                      "Pokémon during your opponent’s next turn."}])
+
+    def test_a_z_crystals_words_follow_its_gx_switch(self):
+        card = self.card(id="sm11-195", localId="195", name="Flyinium Z: Air Slash", trainerType="Tool",
+                         rarity="Uncommon", set={"id": "sm11"}, effect=FLYINIUM)
+        gx = zgx.worded(card)
+        self.assertEqual(gx["attacks"][0]["name"], "Speeding Skystrike GX")
+        self.assertTrue(gx["attacks"][0]["effect"].endswith("next turn. (You can’t use more than 1 GX attack in a "
+                                                            "game.)"))
+        self.assertIn("the GX attack on this card", gx["effect"])
+        self.assertEqual(zgx.worded(gx), gx)                                  # worded twice reads the same
+        plain = zgx.worded(edit.apply(card, {"gx": False}))
+        self.assertEqual(plain["attacks"], card["attacks"])
+        self.assertIn("use the attack on this card", plain["effect"])
+        # text typed the plain way reads the GX way with the switch on
+        typed = edit.apply(card, {"effect": "It can use the attack on this card."})
+        self.assertEqual(zgx.worded(typed)["effect"], "It can use the GX attack on this card.")
+
+    def test_a_z_crystals_ace_spec_switch_converts_it(self):
+        card = self.card(id="sm11-195", localId="195", name="Flyinium Z: Air Slash", trainerType="Tool",
+                         rarity="Uncommon", set={"id": "sm11"}, effect=FLYINIUM)
+        ace_on = edit.apply(card, {"ace_spec": True})
+        self.assertEqual((ace_on["ace_spec"], ace_on["ace_convert"], ace_on["rarity"], ace_on["gx"]),
+                         (True, True, "rare", True))
+        back = edit.apply(ace_on, {"ace_spec": False})
+        self.assertEqual((back["ace_convert"], back["rarity"]), (False, "uncommon"))
+        self.assertEqual(edit.editable(card)["gx"], True)
+        self.assertEqual(edit.editable(card)["ace_spec"], False)
+        self.assertEqual(edit.apply(card, edit.editable(card)), card)          # the editor sends every field back
+        with self.assertRaises(ValueError):
+            edit.apply(card, {"gx": "yes"})
+        with self.assertRaises(ValueError):                                    # no ACE SPEC Supporter frame
+            edit.apply(card, {"ace_spec": True, "kind": "Supporter"})
+        edit.apply(card, {"kind": "Supporter"})                                # a Supporter without it: fine
+        self.assertEqual(edit.changes(card, ace_on), ["Frame: ACE SPEC"])
+        self.assertEqual(edit.changes(card, edit.apply(card, {"gx": False})),
+                         ["Attack: made a plain attack (not GX)"])
+
+    def test_any_regular_trainer_can_be_made_ace_spec(self):
+        card = self.card(id="swsh1-179", localId="179", name="Quick Ball", trainerType="Item", rarity="Uncommon",
+                         set={"id": "swsh1"}, effect="Discard a card from your hand. Search your deck for a Basic "
+                                                     "Pokémon.")
+        self.assertEqual((card["ace_spec"], card["ace_convert"], card["rarity"]), (False, False, "uncommon"))
+        self.assertNotIn("gx", card)                                           # not a Z-Crystal
+        on = edit.apply(card, {"ace_spec": True})
+        self.assertEqual((on["ace_convert"], on["rarity"]), (True, "rare"))   # the ACE SPEC frame, its pink star
+        self.assertEqual(edit.apply(on, edit.editable(on)), on)
+        back = edit.apply(on, {"ace_spec": False})
+        self.assertEqual((back["ace_convert"], back["rarity"]), (False, "uncommon"))
+        self.assertEqual(edit.changes(card, on), ["Frame: ACE SPEC"])
+        self.assertEqual(edit.changes(on, back), ["Frame: Trainer (not ACE SPEC)"])
+        with self.assertRaises(ValueError):                                    # no ACE SPEC Supporter
+            edit.apply(card, {"ace_spec": True, "kind": "Supporter"})
+        # an ACE SPEC already (Black & White's, converted; Scarlet & Violet's, kept) has no switch
+        self.assertNotIn("ace_spec", self.card(id="bw7-137", rarity="Rare", set={"id": "bw7"}))
+
+    def test_a_z_crystal_attack_tcgdex_lists_loses_its_gx_in_the_data(self):
+        # sm12-190 Dragonium Z: Dragon Claw (TCGdex: the attack in its list, its rule misspelt)
+        card = self.card(id="sm12-190", localId="190", name="Dragonium Z: Dragon Claw", trainerType="Tool",
+                         rarity="Uncommon", set={"id": "sm12"},
+                         effect="If the Pokémon this card is attached to has the Dragon Claw attack, it can use the "
+                                "GX attack on this card. (You still need the necessary Energy to use this attack.)",
+                         attacks=[{"cost": ["Colorless"] * 3, "name": "Destructive Drake GX", "damage": "80×",
+                                   "effect": "Discard all basic Energy from this Pokémon. This attack does 80 damage "
+                                             "for each card you discarded in this way. (you can't use mote than 1 GX "
+                                             "attack in a game.)"}])
+        self.assertTrue(card["gx"])
+        self.assertFalse(card["ace_convert"])
+        self.assertEqual([(a["cost"], a["name"], a["damage"], a["effect"]) for a in card["attacks"]],
+                         [(["Colorless"] * 3, "Destructive Drake", "80×", "Discard all basic Energy from this Pokémon. "
+                           "This attack does 80 damage for each card you discarded in this way.")])
+
+    def test_gx_attacks_read_out_of_the_text(self):
+        # sm11-203 Normalium Z: Tackle
+        text, attacks = trainer.gx_attacks(NORMALIUM, [])
+        self.assertEqual(text, "If the Pokémon this card is attached to has the Tackle attack, it can use the attack "
+                               "on this card. (You still need the necessary Energy to use this attack.)")
+        self.assertEqual(attacks, [{"cost": ["Colorless"] * 4, "name": "Barreling Blitz", "damage": "200+",
+                                    "effect": "Flip a coin until you get tails. This attack does 40 more damage for "
+                                              "each heads."}])
+
+    def test_a_converted_ace_spec_is_an_item_tool_or_stadium(self):
+        card = edit.apply(self.card(id="sm11-195", name="Flyinium Z: Air Slash", trainerType="Tool",
+                                    rarity="Uncommon", set={"id": "sm11"}, effect=FLYINIUM), {"ace_spec": True})
+        self.assertEqual(edit.apply(card, edit.editable(card)), card)          # the editor sends every field back
+        out = edit.apply(card, {"name": "Flyinium Z", "attacks": [{"cost": ["Colorless"], "name": "Gust",
+                                                                    "damage": "30", "effect": ""}], "kind": "Item"})
+        self.assertEqual((out["name"], out["kind"], out["attacks"][0]["name"]), ("Flyinium Z", "Item", "Gust"))
+        with self.assertRaises(ValueError):
+            edit.apply(card, {"kind": "Supporter"})
 
     def test_xy_ace_specs_and_other_special_rarities_are_still_refused(self):
         for over in (dict(id="xy1-1", rarity="ACE SPEC Rare"),

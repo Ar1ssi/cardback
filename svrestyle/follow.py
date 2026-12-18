@@ -16,7 +16,7 @@ import functools
 import re
 from collections import Counter
 
-from . import edit, meframe, megaretype, tcg
+from . import edit, hybrid, meframe, megaretype, tcg
 
 FAIRY = ({"type": "Metal", "value": "×2"}, {"type": "Darkness", "value": "-30"})
 SYMBOL = re.compile(r"\{([A-Z])\}")
@@ -53,9 +53,11 @@ def _mine(old_t):
 
 
 def costs(cost, old_t, new_t):
-    """A cost list following a type change old_t -> new_t."""
+    """A cost list following a type change old_t -> new_t. A hybrid cost ("Fire|Water") follows half by half; one
+    whose halves become one type is that type."""
     mine = _mine(old_t)
-    return [new_t if mine(t) and new_t != "Dragon" else t for t in cost]
+    one = lambda t: new_t if mine(t) and new_t != "Dragon" else t
+    return [hybrid.swap(t, {h: one(h) for h in hybrid.halves(t)}) for t in cost]
 
 
 def _followed(printed, now, old_t):

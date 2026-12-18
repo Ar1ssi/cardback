@@ -1,6 +1,6 @@
 """Change the type of a Mega Evolution ex on its own print (Double Rare, Ultra Rare, Special Illustration Rare, Mega
-Hyper Rare), and of a Scarlet & Violet ex (non-Mega ex of the sv sets and of Mega Evolution's, Tera ex left out) the
-same way: its frame is the one the Mega ex frame was drawn from (family SV, below).
+Hyper Rare), and of a Scarlet & Violet ex (non-Mega ex of the sv sets and of Mega Evolution's, Tera ex too) the same
+way: its frame is the one the Mega ex frame was drawn from (family SV, below).
 
 A Mega ex Double Rare prints its type in four places, measured on every Double Rare of me01 to me05 and the promos
 that share their frame (SOURCES), with their TCG Live white plates and etches (so a type change needs the extract):
@@ -39,8 +39,16 @@ with the card's art reaching over it, no foil. What the old type's colour explai
 and weakness row words are dark, white on Darkness; its ex logo, and its footer (dark with a white keyline), are the
 same on every type. Its
 Ultra Rare, Special Illustration Rare, Hyper Rare (gold) and Shiny Ultra Rare print the same icon over a frame without
-the type's colour: the icon alone changes (their etch rings it with plain circles, no symbol). Tera ex (their rule in
-a silver box under the name bar, tera) and Black White Rares (a monochrome icon) are left out.
+the type's colour: the icon alone changes (their etch rings it with plain circles, no symbol). Black White Rares (a
+monochrome icon) are left out.
+
+A Tera ex (its rule in a silver box under the name bar, tera) is an SV ex with Tera crystals and light streaks over its
+art and panel: the same frame, recoloured the same way. The streaks are light screened over the panel's colour, so
+they take the new one's (_lit); words over them, or over the art, which the plate does not tell from the art, are
+found as the print's letters in lines of text and re-inked too when the ink flips (_reink_words; Mega ex too). A
+Stellar Tera ex (Stellar Crown on: a rainbow border down the card's sides, stellar) has its own frame (STELLAR): the
+SV ex's bar, but a pearl strip behind the HP, the same on every type, the HP dark on it; a light crystal panel, the
+same on every type, its words dark (Darkness too): it and they stay; the SV ex's band, rainbow crystals over its sides.
 """
 import functools
 import threading
@@ -51,7 +59,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import cache, compose, foil, frame, meframe, tcg
+from . import cache, compose, foil, frame, japanese, meframe, tcg
 from .imaging import dilate, drop_small, fill_holes, load_rgba, luminance, put_sprite, save_rgba
 
 W, H = 733, 1024
@@ -102,12 +110,30 @@ LOOKS_NEAR, LOOKS_RAMP = 6, 20   # RGB off the panel's colour about it: still al
 DEAD = 5                # a panel channel whose median is under this the type does not print (Darkness's red)
 TABLE_STEP = 4          # levels a bin of faded_table
 INK_CORE = 0.75         # ink share past which a pixel is a word's core
+INK_SURE = 300          # px of word cores on a panel past which their median is the print's ink (_reink_words)
+# Words re-inked over the art (_reink_words): the composers' letters (coverage over 0.5) joined into words WORD_JOIN
+# (rows, columns) px round; a word is the print's where more than WORD_AGREE of its letters lie on ink (its share over
+# 0.5, or within WORD_NEAR RGB of the ink's colour); its pixels lie within WORD_REACH px of the letters.
+WORD_JOIN, WORD_AGREE, WORD_NEAR, WORD_REACH = (3, 9), 0.7, 45, 2
+# The print's letters (_text_glyphs): shapes LETTER_H px tall, at most LETTER_W wide and LETTER_MIN px; a line where at
+# least TEXT_LINE share a baseline, its letters from LINE_UP px over it (a capital, an accent) to LINE_DOWN under (a
+# descender); body text is 24.9 px Gill Sans, names 41 px condensed. Ink and ground nearer than WORD_APART RGB: the
+# letters' own shape gives the share.
+LETTER_H, LETTER_W, LETTER_MIN, TEXT_LINE, LINE_UP, LINE_DOWN, WORD_APART = (5, 34), 40, 8, 6, 36, 9, 40
+# Light over a Darkness panel is fainter: its screen opacity (1 - (255 - c) / (255 - panel)) about half the light
+# types' on the Tera ex Double Rares (p90 0.25 vs 0.43..0.61, p99 0.46 vs 0.79..0.95), the white words over it legible.
+LIT_DARK = 0.5
+CAST_SIGMA, CAST_KEEP = 60.0, 0.25    # px, share: an SV ex panel's broad lean of hue kept on the new type (_cast)
+LIT_MIN, LIT_RAMP, LIT_GREY, LIT_COS = 8, 25, 10, (0.5, 0.85)     # light over an SV ex's panel (_lit)
 # Name bar. Its layout: a Stage card's ring and "Evolves from" strip take its left end; a Basic's bar runs on under
 # the BASIC tab. Each is measured on five cards of far-apart types.
 LAYOUT_REFS = {"staged": ["me02-013", "me01-060", "me02.5-043", "me02-056", "me01-003"],
                "basic": ["me01-086", "me02-004", "me02-041", "me02.5-116", "me03-055"]}
 BAR_STRAY = 5           # RGB (median) a card's bar may stray from its type's other cards' and still be the type's
-PROMO_STRAY = 12        # RGB (median) a promo's bar may stray from its type's and be on the Double Rare frame
+# RGB (median) a promo's bar may stray from its type's and be on the Double Rare frame. Every svp/mep ex promo on that
+# frame measured 8.2-21.6 (Water and Metal print furthest off; Zacian ex svp-198 12.4); the full arts and promos of
+# their own frame 30.5 up (Stellar Terapagos svp-165 30.5, Eevee svp-174 38.4, Mew svp-053 43.8; the rest 72+)
+PROMO_STRAY = 25
 RING = (70, 120, 46)                  # portrait inside the ring: centre x, y, radius; the card's own
 STRIP = (100, 95, 480, 125)           # "Evolves from" strip: its words are the card's own
 ICON_DISC = (669.2, 60.8, 28.0)       # name-bar icon and its rim
@@ -120,6 +146,7 @@ FIT_MIN = 0.05          # fit weight under which the bar's colour is read from a
 ALPHA_RES = 12          # RGB rms off the slope's line within which the references' colours are explained by it
 ALPHA_PRINT = 3         # px round a reference's print (name, HP, logo), where the slope says nothing
 ALPHA_FILL = 2.0        # px: there the slope is taken from round it (Gaussian sigma)
+ALPHA_WIDE = (6, 18)    # ... and on a frame drawn from another's (Stellar), from these many times wider where need be
 EDGE_REACH = 2          # px from a frame piece within which a pixel's share of bar is its own (and the piece's
                         # colour is read)
 EDGE_APART = 40         # RGB distance between bar and piece under which that share cannot be told
@@ -168,6 +195,11 @@ SV_LAYOUT_REFS = {"staged": ["sv03.5-065", "sv03.5-003", "sv03.5-006", "sv03.5-0
 SV_RARITIES = {"Double rare": "dr", "Ultra Rare": "full", "Special illustration rare": "full", "Hyper rare": "full",
                "Shiny Ultra Rare": "full"}
 SV_PANEL = (44, 518, 703, 873)       # the panel (the type's colour over the faded art), down to the weakness row
+# Its tint is not the top of its colours (as a Mega ex's: there the faded art's white shows the tint itself): light
+# streaks and sparkles lie over an SV ex's panel, near white on every type, and the top of them reads as a white tint
+# that no change of type moves. The median of its cards' panels is the type's colour (spread under 15 levels a type
+# over ten cards; the art under it faded to about the same light), taken as PANEL_FADED of the tint.
+PANEL_FADED = 0.85
 # Below it, round the weakness row, the rule box and the footer to the card's foot, and in the strips beside it, the
 # band: the type's colour, a little lighter or darker from place to place (Lightning (255, 216, 49) throughout, Water and
 # Darkness darker towards the foot), with grain, and the card's own art reaching over it; no foil. It is not the same
@@ -193,9 +225,31 @@ FOOT_WHITE, FOOT_BOX_WHITE, FOOT_GREY, FOOT_LIFT, FOOT_DARK, FOOT_HOLE, FOOT_KEY
 # pixel darker than that (less than its spread lighter) is band whatever its hue. (The colour itself reads lighter where
 # most of the type's cards print art over the band.)
 BAND_DARK = 80
+# The print's own band colour about each pixel is fitted from its pixels within BAND_SEED spreads of the type's field
+# (the sets render it apart, and the field is off where the type's cards print the weakness row's icons or a shadow
+# under the rule box): a pixel that is a shade of it (BAND_SHADE: its scale of it, all of it inside, none past the
+# soft ends) takes the same shade of the new type's.
+BAND_SEED = 2.0
+# The frame's pieces whole: band_fixed closed (PIECE_CLOSE px) and its holes up to PIECE_HOLE px filled (the rule box's
+# letters, which the sets set a fraction of a pixel apart). On a dark band any darker shade is band, and the box's
+# letters and outline are dark: there the pieces and a pixel round them keep the print's pixels (a light type's
+# outline is dark too, and band_fixed holds it already).
+PIECE_CLOSE, PIECE_HOLE = 5, 3000
+BAND_OWN = 18.0     # px: the print's band colour is fitted this smooth (wider where none is near; a grain's own
+                    # share of it about 1 / (2 pi BAND_OWN^2): the grain is kept)
+BAND_SHADE = (0.3, 0.45, 1.06, 1.12)
 TERA_BOX = (200, 124, 640, 136)      # x0, y0, x1, y1: inside a Tera ex's rule box (silver), under the name bar
 TERA_LIGHT, TERA_GREY = 0.6, 0.6     # shares of its pixels light (mean > 205) and grey (saturation < 40) on a Tera ex
 TERA_WORDS = 0.03                    # ... and dark (mean < 100): its rule's words (a plain white background has none)
+# A Tera ex of a Stellar Tera Pokemon (Stellar Crown on) prints a rainbow border down both sides of the card: of its
+# pixels there more than STELLAR_SHARE saturated (over STELLAR_SAT); measured on the 65 Tera ex Double Rares of sv01 to
+# me02.5, the 28 Stellar ones 0.61-0.78, the others 0.01-0.32.
+STELLAR_BORDER = ((6, 150, 22, 950), (711, 150, 727, 950))
+STELLAR_SAT, STELLAR_SHARE = 80, 0.45
+# Stellar Double Rares of far-apart types per layout (bar_alpha, typed_mask): a Stage 2 first, as the others' Stage
+# tab lettering (two of them Stage 1) must not vote for the type.
+STELLAR_LAYOUT_REFS = {"staged": ["sv07-028", "sv08-119", "sv08-106", "sv08-086", "sv08.5-006"],
+                       "basic": ["sv07-032", "sv08-057", "sv08-142", "sv07-128", "sv08-159"]}
 
 
 @dataclass(frozen=True, eq=False)
@@ -208,19 +262,33 @@ class Family:
     panel: tuple              # x0, y0, x1, y1
     glitter: tuple            # the boxes of the frame round the panel: Mega ex's glitter, SV ex's band
     yellow_name: bool         # name and ex logo yellow on every type (Mega ex); else dark, white on Darkness
+    version: str = ASSET_VERSION    # its assets' version (SV 2: the panel's tint from its median, PANEL_FADED)
     keep: tuple = ()          # boxes whose print is no word to re-ink (SV ex: the footer's boxes)
     band: bool = False        # the frame round the panel is a band of the type's colour over the art (SV ex, _band),
                               # not a glitter texture the same on each of the type's cards (Mega ex, _glitter)
+    tinted: bool = True       # the panel is the type's colour over the faded art (a Stellar Tera ex's crystal panel is
+                              # the same on every type: it and its dark words stay)
+    hp_ink: bool = True       # the HP takes the type's ink (a Stellar Tera ex's is dark on the pearl on every type)
+    base: "Family" = None     # a frame drawn from another family's: its bar colours, band and icons are that one's
 
 
 MEGA = Family("mega", SOURCES, LAYOUT_REFS, FAMILY, PANEL, tuple(GLITTER), True)
-SV = Family("sv", SV_SOURCES, SV_LAYOUT_REFS, SV_RARITIES, SV_PANEL, SV_GLITTER, False, keep=(SV_FOOT_BOXES,),
+SV = Family("sv", SV_SOURCES, SV_LAYOUT_REFS, SV_RARITIES, SV_PANEL, SV_GLITTER, False, "2", keep=(SV_FOOT_BOXES,),
             band=True)
+# A Tera ex is an SV ex with its Tera rule boxed under the name bar and Tera crystals over the art; the frame is the
+# same (its panel tints within the SV ex's spread of the type's). A Stellar Tera ex's is not: its panel is a light
+# crystal the same on every type (dark words, Darkness too), and the name bar runs into a pearl strip behind the HP (the
+# same on every type, the HP dark on it), the SV ex's bar left of it; the band is the SV ex's, rainbow crystals over
+# its sides.
+STELLAR = Family("stellar", SV_SOURCES, STELLAR_LAYOUT_REFS, SV_RARITIES, SV_PANEL, SV_GLITTER, False,
+                 keep=(SV_FOOT_BOXES,), band=True, tinted=False, hp_ink=False, base=SV)
 
 
 def family_of(card):
     """The frame family of an ex print. card: modern.read_card's dict of it."""
-    return MEGA if card["name"].startswith("Mega ") else SV
+    if card["name"].startswith("Mega "):
+        return MEGA
+    return STELLAR if stellar(card["id"]) else SV
 
 
 def zone(boxes):
@@ -237,7 +305,7 @@ def mode(a):
 
 
 def _asset(name, fam=MEGA):
-    return cache.path("assets", f"{fam.key}-v{ASSET_VERSION}", name)
+    return cache.path("assets", f"{fam.key}-v{fam.version}", name)
 
 
 def _locked(build):
@@ -299,9 +367,12 @@ def panel_weight(c, w, e, words=False, ramp=6, fam=MEGA, own=None):
 
 def own_mask(c, card, fam):
     """What keeps its colours on an SV ex print, which has no etch to mark it: the printed cost icons (found on it,
-    inplace.cost_icons), the weakness row's icons and the Ability badge's red pill with its word, OWN_GROW px round
-    them. bool HxW"""
-    from . import inplace
+    inplace.cost_icons), the weakness row's icons, the Ability badge's red pill with its word and the red Ability
+    names, OWN_GROW px round them. bool HxW
+    The print's red is retype's: a Fire panel's orange-red is not it (its blue stays under its green), and only the
+    badge's shape has what it encloses taken too: filling every red shape's holes took sv03.5-006's whole panel, flames
+    and all, and its words kept their dark ink on Darkness."""
+    from . import inplace, retype
     out = row_icons(card) > 0
     r = inplace.cost_r(card)
     yy, xx = np.mgrid[:H, :W]
@@ -312,8 +383,8 @@ def own_mask(c, card, fam):
     for kind, count in kinds.items():
         for cx, cy in inplace.cost_icons(c, card, kind, count):
             out |= np.hypot(xx - cx, yy - cy) <= r + 1
-    red = (c[..., 0] - c[..., 1:].max(-1) > 60) & zone([fam.panel])
-    out |= fill_holes(dilate(red, 1))
+    red = retype._print_red(c) & zone([fam.panel])
+    out |= retype._badge(red) | dilate(red, 1)
     return dilate(out, OWN_GROW)
 
 
@@ -371,6 +442,8 @@ def params(type_name, fam=MEGA):
     """(panel tint (3,), glitter luminance quantiles (QUANT,), glitter colours there (QUANT x 3), glitter LUT); the
     glitter's three are None on a family without glitter (SV: its band, band_field)."""
     from . import fairy
+    if fam.base is not None:
+        return params(type_name, fam.base)
     out = _asset(f"params-{type_name}{fairy.tag(type_name)}.npz", fam)
     if not out.exists():
         glitter = fam.glitter and not fam.band
@@ -395,6 +468,8 @@ def params(type_name, fam=MEGA):
                     glit.append(_glitter_px(c, w, fam))
             tops = np.sort(np.array(tops), 0)
             tint = tops[-2] if len(tops) >= 3 else tops[-1]       # art without white under the panel reads low
+            if fam.band:                                # an SV ex: sparkles over the panel, the median (PANEL_FADED)
+                tint = np.median(mids, 0) / PANEL_FADED
             tint[np.median(mids, 0) < DEAD] = 0         # Darkness's red: none whatever the art (the top is splashes)
             if glitter:
                 glit = np.concatenate(glit)
@@ -414,6 +489,8 @@ def faded_table(k, fam=MEGA):
     """The faded art's channel k as a table of its other two (TABLE_STEP levels a bin, filled and smoothed): from the
     panels of every type that prints all three (panel / tint). A type that prints none of k (Darkness: red) takes
     its art's k from it."""
+    if fam.base is not None:
+        return faded_table(k, fam.base)
     out = _asset(f"faded-{k}.npy", fam)
     if out.exists():
         return np.load(out)
@@ -496,6 +573,8 @@ def band_fixed(fam=SV):
     and its pill, the footer's boxes): where the medians of each type's cards agree within BAND_AGREE, and their dark
     outline, dark on every type whose band is light (PIECE_EDGE px round them; on a dark band it is the band's
     colour, and the cards' prints sit a fraction of a pixel apart there)."""
+    if fam.base is not None:
+        return band_fixed(fam.base)
     out = _asset("band-fixed.png", fam)
     if not out.exists():
         band = zone(fam.glitter)
@@ -508,6 +587,20 @@ def band_fixed(fam=SV):
     return np.asarray(Image.open(out)) > 127
 
 
+def frame_pieces(fam=SV):
+    """bool HxW: band_fixed without the weakness row's icon places: every type's cards print a retreat icon or two
+    there, so they agree, but a card with fewer has band there (its own icons are kept by row_icons)."""
+    slots = row_icons({"weakness": 1, "resistance": 1, "retreat": 5}, reach=ROW_ICON_REACH + 1) > 0
+    return band_fixed(fam) & ~slots
+
+
+def band_pieces(fam=SV):
+    """bool HxW: the frame's pieces on an SV ex's band whole (frame_pieces closed, its letters' holes filled)."""
+    closed = cv2.morphologyEx(frame_pieces(fam).astype(np.uint8), cv2.MORPH_CLOSE,
+                              np.ones((PIECE_CLOSE, PIECE_CLOSE), np.uint8)) > 0
+    return fill_holes(closed, max_area=PIECE_HOLE)
+
+
 @functools.lru_cache(maxsize=None)
 @_locked
 def band_field(type_name, fam=SV):
@@ -515,6 +608,8 @@ def band_field(type_name, fam=SV):
     not its pieces, print or row icons, BAND_SMOOTH px smooth; its spread, the band's own grain: how far those
     pixels lie from it, BAND_SPREAD percentile). A derived type's (Fairy) is its base type's in its colours."""
     from . import fairy, modern
+    if fam.base is not None:
+        return band_field(type_name, fam.base)
     out = _asset(f"band-{type_name}{fairy.tag(type_name)}.npz", fam)
     if not out.exists():
         band = zone(fam.glitter)
@@ -605,14 +700,16 @@ def bar_alpha(lay="staged", fam=MEGA):
     """How much of each name-bar pixel is the bar, the rest the frame's silver pieces over it (their edges are
     anti-aliased): the slope of the layout's references' colours on their own bar fits. They share the pieces, not the
     bar, so the slope is 1 on the bar and 0 on a piece. Where a reference prints (name, HP, logo), or the slope does
-    not explain the colours, the typed mask stands. float HxW"""
+    not explain the colours, the typed mask stands. A frame drawn from another family's (Stellar) takes the slope on
+    that one's type bars: 1 where its bar is theirs, 0 on what is the same on every type (its pearl strip). float HxW"""
     from . import modern
     out = _asset(f"alpha-{lay}.npy", fam)
     if out.exists():
         return np.load(out)
     ids = fam.layout_refs[lay]
     cs = np.stack([layers(c)[0] for c in ids])
-    gs = np.stack([_fit_bar([layers(c)[0]], [modern.read_card(c)], tcg.card(c)["types"][0], solid=False, fam=fam)
+    gs = np.stack([type_bar(tcg.card(c)["types"][0], fam) if fam.base is not None else
+                   _fit_bar([layers(c)[0]], [modern.read_card(c)], tcg.card(c)["types"][0], solid=False, fam=fam)
                    for c in ids])
     e, d = cs - cs.mean(0), gs - gs.mean(0)
     a = (e * d).sum((0, 3)) / np.maximum((d * d).sum((0, 3)), 1)
@@ -622,7 +719,12 @@ def bar_alpha(lay="staged", fam=MEGA):
     a = np.where(held, np.clip(a, 0, 1), 0).astype(np.float32)
     num = cv2.GaussianBlur(a, (0, 0), ALPHA_FILL)          # under the print: the slope round it
     den = cv2.GaussianBlur(held.astype(np.float32), (0, 0), ALPHA_FILL)
-    near = np.where(den > 0.3, num / np.maximum(den, 1e-6), typed_mask(lay, fam))
+    beyond = typed_mask(lay, fam).astype(np.float32)
+    if fam.base is not None:        # Stellar: its HP sits on the pearl strip, its name on the bar: read from wider round
+        for k in (ALPHA_WIDE[1], ALPHA_WIDE[0]):
+            wide = cv2.GaussianBlur(held.astype(np.float32), (0, 0), k * ALPHA_FILL)
+            beyond = np.where(wide > 0.05, cv2.GaussianBlur(a, (0, 0), k * ALPHA_FILL) / np.maximum(wide, 1e-6), beyond)
+    near = np.where(den > 0.3, num / np.maximum(den, 1e-6), beyond)
     alpha = (np.where(held, a, near) * bar_zone(lay, fam)).astype(np.float32)
     np.save(out, alpha)
     return alpha
@@ -658,7 +760,9 @@ def bar_core(c, g, type_name, card, fam=MEGA):
              | (zone([HP_BOX]) & hp))
     dark = boxes & (lum < np.minimum(100, np.maximum(lmed - 45, 0.6 * lmed)))
     if not fam.yellow_name and type_name == "Darkness":
-        dark[:] = False         # an SV ex prints its name and HP white on Darkness: dark there is the bar's own shade
+        # an SV ex prints its name and HP white on Darkness: dark there is the bar's own shade (a Stellar Tera ex's HP
+        # is dark on its pearl strip on every type)
+        dark &= zone([HP_BOX]) & hp & (lum < 100) & (not fam.hp_ink)
     if fam.yellow_name:
         near_fill = (np.linalg.norm(g[boxes & typed_mask(layout(card), fam)] - NAME_FILL, axis=-1)
                      < FILL_NEAR + BAR_MARGIN)
@@ -671,7 +775,7 @@ def bar_core(c, g, type_name, card, fam=MEGA):
         core = dark | (zone([NAME_BOX]) & (print_cover(card, ("logo",)) > 0.3))
         if type_name == "Darkness":
             core |= zone([NAME_BOX]) & (lum > lmed + 60) & name_print(card)
-    if type_name == "Darkness":
+    if type_name == "Darkness" and fam.hp_ink:
         core |= zone([HP_BOX]) & (lum > lmed + 60) & hp
     return core
 
@@ -686,12 +790,19 @@ def _fit(cs, frees, steps=((FIT_SX, FIT_SY), (4 * FIT_SX, 4 * FIT_SY), (16 * FIT
     """The colour of the prints cs where frees (bool HxW each) say, smooth: Gaussian sigmas steps (x, y), each wider
     one only where the closer has (almost) nothing to go on."""
     out, weak = None, None
+    # Below the last row any print is free on, every blur is zero from its reach on (the kernel's half height, 4
+    # sigmas): the rows down to there are blurred and the rest left zero, which they are (the bar is the card's top
+    # tenth, and the widest step's kernel is 2305 px across: most of this function's 3.5 s went into rows of zeros).
+    rows = [np.flatnonzero(np.asarray(free).any(axis=1)) for free in frees]
+    last = max((int(r[-1]) + 1 for r in rows if r.size), default=0)
     for sx, sy in steps:
         num, den = np.zeros((H, W, 3), np.float32), np.zeros((H, W), np.float32)
+        reach = (int(round(sy * 8 + 1)) | 1) // 2 + 2            # cv2's kernel for float pictures, and a row to spare
+        to = min(H, last + reach)
         for c, free in zip(cs, frees):
             free = free.astype(np.float32)
-            num += cv2.GaussianBlur(c * free[..., None], (0, 0), sx, sigmaY=sy)
-            den += cv2.GaussianBlur(free, (0, 0), sx, sigmaY=sy)
+            num[:to] += cv2.GaussianBlur((c * free[..., None])[:to], (0, 0), sx, sigmaY=sy)
+            den[:to] += cv2.GaussianBlur(free[:to], (0, 0), sx, sigmaY=sy)
         g = num / np.maximum(den, 1e-6)[..., None]
         if out is None:
             out, weak = g, den < FIT_MIN * len(cs)
@@ -738,6 +849,8 @@ def type_bar(type_name, fam=MEGA):
     least half of the others' (me04-015's and me01's Basics' stray)."""
     from . import modern
     from . import fairy
+    if fam.base is not None:
+        return type_bar(type_name, fam.base)
     out = _asset(f"bar-{type_name}{fairy.tag(type_name)}.npy", fam)
     if not out.exists():
         if type_name in DERIVED:
@@ -757,6 +870,7 @@ def type_bar(type_name, fam=MEGA):
 _frames = {}
 
 
+@functools.lru_cache(maxsize=256)
 def tera(card_id):
     """Whether the print is a Tera ex: its Tera rule set in a silver box under the name bar (light grey, dark words)."""
     c = tcg.scan(card_id)[..., :3]
@@ -768,17 +882,28 @@ def tera(card_id):
                 and (lum < 100).mean() > TERA_WORDS)
 
 
+@functools.lru_cache(maxsize=256)
+def stellar(card_id):
+    """Whether the print is a Stellar Tera ex: a Tera ex with a rainbow border down the card's sides (its frame:
+    STELLAR)."""
+    if not tera(card_id):
+        return False
+    c = np.clip(tcg.scan(card_id)[..., :3], 0, 255).astype(np.uint8)
+    sat = cv2.cvtColor(c, cv2.COLOR_RGB2HSV)[..., 1]
+    return bool((sat[zone(STELLAR_BORDER)] > STELLAR_SAT).mean() > STELLAR_SHARE)
+
+
 def frame_of(card_id, card):
     """The print's frame: "dr", "full" (Ultra Rare, Special Illustration Rare; an SV ex's Hyper Rare and Shiny Ultra
-    Rare too), "gold" (Mega Hyper Rare), or None (a frame not measured: a promo of its own design, a Black White Rare,
-    a Tera ex). card: modern.read_card's dict of it as printed."""
+    Rare too), "gold" (Mega Hyper Rare), or None (a frame not measured: a promo of its own design, a Black White Rare).
+    A Tera ex's is its family's (SV or STELLAR). card: modern.read_card's dict of it as printed."""
     if card_id not in _frames:
         fam = family_of(card)
         rarity = tcg.card(card_id).get("rarity")
-        if fam is SV and tera(card_id):
-            frame = None
-        elif rarity in fam.rarities:
+        if rarity in fam.rarities:
             frame = fam.rarities[rarity]
+        elif rarity == "Double Rare" and japanese.is_japanese(card_id):    # a Japanese Double Rare ex (japex.py)
+            frame = "dr"
         elif any(card_id in ids for ids in fam.sources.values()):
             frame = "dr"
         elif rarity == "Promo" and card["type"] in fam.sources:   # the print's bar against the type's, off its print
@@ -821,6 +946,8 @@ def recolour_bar(c, card, old_t, new_t, words):
         alpha[near] = np.clip(num / den, 0, 1)
     out = c + (1 - alpha)[..., None] * shift
     # the print's soft shadow on the bar (round Darkness's white HP): a shade of the bar takes that shade of the new
+    # (on a frame drawn from another's, by the bar's share there: Stellar's pearl strip round the HP keeps its colours)
+    change = shift if fam.base is not None else g_new - g_old
     shaded = np.zeros((H, W), bool)
     if len(ys):
         cn, gn = c[near], g_old[near]
@@ -828,10 +955,12 @@ def recolour_bar(c, card, old_t, new_t, words):
         dark = (np.abs(cn - k[:, None] * gn).max(-1) < MIX_OFF) & (k > SHADE_MIN) & (k < 0.95)
         ny, nx = np.nonzero(near)
         shaded[ny[dark], nx[dark]] = True
-        out[shaded] = c[shaded] + k[dark, None] * (g_new - g_old)[shaded]
-    # HP and its label (and an SV ex's name): dark ink on every type but Darkness (white)
+        out[shaded] = c[shaded] + k[dark, None] * change[shaded]
+    # HP and its label (and an SV ex's name): dark ink on every type but Darkness (white); a Stellar Tera ex's HP is
+    # dark on its pearl strip on every type
     if (old_t == "Darkness") != (new_t == "Darkness"):
-        inked = zone([HP_BOX]) & dilate(core, 2) & hp_print(print_cover(card, ("hp",)))
+        inked = (zone([HP_BOX]) & dilate(core, 2) & hp_print(print_cover(card, ("hp",))) if fam.hp_ink
+                 else np.zeros((H, W), bool))
         if not fam.yellow_name:
             logo = dilate(print_cover(card, ("logo",)) > 0.05, 1)
             inked |= zone([NAME_BOX]) & dilate(core, 2) & name_print(card) & ~logo
@@ -858,6 +987,8 @@ def _radial(img, r_to):
 def icon_donor(type_name, fam=MEGA):
     """A Double Rare print of the type, for its name-bar icon (the Mega Evolution regular cards' artwork) and the bar
     round it: its first source; a derived type's (Fairy) is its base type's in its colours, with its own icon."""
+    if fam.base is not None:
+        return icon_donor(type_name, fam.base)
     if type_name in DERIVED:
         from . import fairy
         canvas = np.dstack([fairy.colour(layers(fam.sources[DERIVED[type_name]][0])[0]), np.full((H, W), 255.0)])
@@ -950,23 +1081,32 @@ def retint(c, s, i_old, t_old, t_new, fam=MEGA):
     return (1 - s) * f * t_new / 255
 
 
-def _panel(c, w, e, old_t, new_t, words, fam=MEGA, own=None):
-    """The text panel on the new type's tint, its words re-inked. own: what keeps its colours (panel_weight). -> (RGB,
-    the words' ink share before)"""
+def ink_share(c, old_t):
+    """Each pixel's share of the old type's ink (dark, white on Darkness) against the background round it (a median
+    wider than a glyph). float HxW"""
+    i_old = ink(old_t)
+    med = cv2.medianBlur(np.clip(c, 0, 255).astype(np.uint8), 25).astype(np.float32)
+    lum, lbg, link = luminance(c), luminance(med), luminance(i_old[None])[0]
+    return np.clip((lbg - lum) / np.maximum(lbg - link, 1) if old_t != "Darkness"
+                   else (lum - lbg) / np.maximum(link - lbg, 1), 0, 1)
+
+
+def _panel(c, w, e, old_t, new_t, words, fam=MEGA, own=None, card=None):
+    """The text panel on the new type's tint, its words re-inked. own: what keeps its colours (panel_weight); card:
+    modern.read_card's dict of the print (its words over the art are re-inked too, _reink_words). -> (RGB, the words'
+    ink share before)"""
     out = c.copy()
     t_old, t_new = params(old_t, fam)[0], params(new_t, fam)[0]
     i_old, i_new = ink(old_t), ink(new_t)
-    lum = luminance(c)
     wp = panel_weight(c, w, e, words=(i_old > 128).all(), ramp=PLATE_RAMP, fam=fam, own=own)[..., None]
     panel = zone([fam.panel])
     kept = zone(fam.keep) | (own if own is not None else False)
-    med = cv2.medianBlur(np.clip(c, 0, 255).astype(np.uint8), 25).astype(np.float32)
-    lbg, link = luminance(med), luminance(i_old[None])[0]
-    s_raw = np.clip((lbg - lum) / np.maximum(lbg - link, 1) if old_t != "Darkness"
-                    else (lum - lbg) / np.maximum(link - lbg, 1), 0, 1)
+    s_raw = ink_share(c, old_t)
     core = (s_raw > INK_CORE) & (wp[..., 0] > 0.5) & ~kept
     s = np.where(dilate(core, 2) & ~kept, s_raw, 0)[..., None]
     solid = wp[..., 0] > 0.99
+    if fam.band:
+        t_new = t_new * _cast(c, solid & (s[..., 0] == 0), i_old, t_old, t_new, fam)
     out = np.where(solid[..., None], s * i_new + retint(c, s, i_old, t_old, t_new, fam), out)
     # the panel's soft edge round what keeps its colours (icons, badge, splashes): each pixel takes its share of
     # the panel's change (edge_share)
@@ -998,7 +1138,118 @@ def _panel(c, w, e, old_t, new_t, words, fam=MEGA, own=None):
     py, px = np.nonzero(part | ring)
     out[py, px] = c[py, px] + share[py, px, None] * change[py, px]
     np.maximum(words, (s[..., 0] * solid).astype(np.float32), out=words)
+    if fam.band:
+        dim = {t: LIT_DARK if t == "Darkness" else 1.0 for t in (old_t, new_t)}
+        out = _lit(c, out, est, est + change, part & ~kept, dim[new_t] / dim[old_t])
+    if card is not None and (i_old != i_new).any():
+        mine = own if own is not None else own_mask(c, card, fam)     # the printed icons and badge: not words
+        out = _reink_words(c, out, card, s_raw, old_t, new_t, words, panel & ~kept & ~mine,
+                           solid & (s[..., 0] > 0))
     return out, s_raw
+
+
+def _cast(c, plain, i_old, t_old, t_new, fam):
+    """An SV ex's panel on the new tint, its broad cast (the panel's colour CAST_SIGMA px smooth: the art under it
+    leans a hue, Dragapult's desert yellow) kept at CAST_KEEP of its lean off the new type's own panel colour, its light
+    whole: the factor (HxWx3) on the new tint. A ratio keeps the lean as it is, which reads as the old type's colour on
+    a new one (yellow on Dragon is gold, on Psychic brown); the type's cards lean little (median spread under 15).
+    A channel the new type does not print (Darkness's red) stays."""
+    p = plain.astype(np.float32)
+    den = cv2.GaussianBlur(p, (0, 0), CAST_SIGMA)
+    broad = cv2.GaussianBlur(c * p[..., None], (0, 0), CAST_SIGMA) / np.maximum(den, 1e-6)[..., None]
+    if plain.any():
+        broad = np.where((den < 0.05)[..., None], np.median(c[plain], 0), broad)
+    mine = retint(broad, np.zeros(broad.shape[:2] + (1,), np.float32), i_old, t_old, t_new, fam)
+    own = t_new * PANEL_FADED                          # the new type's panel colour, its cards' median
+    live = own >= DEAD
+    q = mine / np.maximum(own, 1)
+    wts = np.array([0.299, 0.587, 0.114], np.float32) * live
+    light = (q * wts).sum(-1, keepdims=True) / wts.sum()
+    lean = np.clip(q / np.maximum(light, 1e-3), 0.2, 5)
+    return np.where(live, np.clip(lean ** (CAST_KEEP - 1), 0.5, 2), 1).astype(np.float32)
+
+
+def _text_glyphs(c, i_old, where):
+    """bool HxW: the print's letters in the old ink, over the panel or the art: shapes of the ink's colour (within
+    WORD_NEAR) a letter's size, in the lines that letters sharing a baseline make (at least TEXT_LINE of them within a
+    pixel), from a capital's top to a descender's foot."""
+    like = (np.linalg.norm(c - i_old, axis=-1) < WORD_NEAR) & where
+    n, lab, st, _ = cv2.connectedComponentsWithStats(like.astype(np.uint8), connectivity=8)
+    h, w, area = st[:, cv2.CC_STAT_HEIGHT], st[:, cv2.CC_STAT_WIDTH], st[:, cv2.CC_STAT_AREA]
+    top = st[:, cv2.CC_STAT_TOP]
+    foot = top + h
+    letter = (h >= LETTER_H[0]) & (h <= LETTER_H[1]) & (w <= LETTER_W) & (area >= LETTER_MIN)
+    letter[0] = False
+    feet = foot[letter]
+    lines = sorted({int(b) for b in feet if (np.abs(feet - b) <= 1).sum() >= TEXT_LINE})
+    ok = np.zeros(n, bool)
+    for b in lines:
+        ok |= (top >= b - LINE_UP) & (foot <= b + LINE_DOWN) & (h <= LETTER_H[1] + 2) & (w <= 2 * LETTER_W)
+    ok[0] = False
+    return ok[lab]
+
+
+def _lit(c, out, p_old, p_new, where, gain=1.0):
+    """Light over an SV ex's panel (a Tera ex's streaks and glows: lighter than the panel round them, white or of its
+    hue) on the new panel: light screened over the panel's colour (p_old about each pixel), the same light over the new
+    one's (p_new): 255 - (255 - p_new) x (255 - c) / (255 - p_old), per channel. A pixel lighter than the panel by
+    LIT_MIN is all light by LIT_MIN + LIT_RAMP, as far as its colour (off grey by more than LIT_GREY) leans the panel's
+    way (cosine of the two off grey over LIT_COS[0], all of it from LIT_COS[1]: a light crystal of another colour is
+    the art's). gain: the light's opacity on the new panel over the old (LIT_DARK: Darkness prints it fainter)."""
+    lift = luminance(c) - luminance(p_old)
+    cc, pc = c - c.mean(-1, keepdims=True), p_old - p_old.mean(-1, keepdims=True)
+    nc = np.linalg.norm(cc, axis=-1)
+    cos = (cc * pc).sum(-1) / np.maximum(nc * np.linalg.norm(pc, axis=-1), 1e-6)
+    hue = np.where(nc > LIT_GREY, np.clip((cos - LIT_COS[0]) / (LIT_COS[1] - LIT_COS[0]), 0, 1), 1.0)
+    a = np.clip((lift - LIT_MIN) / LIT_RAMP, 0, 1) * hue * where
+    left = np.clip((255 - c) / np.maximum(255 - p_old, 1), 0, 1)
+    left = np.clip(1 - gain * (1 - left), 0, 1)
+    lit = 255 - (255 - np.clip(p_new, 0, 255)) * left
+    return a[..., None] * lit + (1 - a[..., None]) * out
+
+
+def _reink_words(c, out, card, s_raw, old_t, new_t, words, where, done):
+    """The ability and attack words the plate does not tell from the art (over a splash, a Tera ex's crystals and
+    light streaks) in the new ink. The words are the print's letters in lines of text (_text_glyphs), and the
+    composers' text moved onto the print (modern.moves_as_printed) where most of a word's letters lie on the print's
+    ink (white words over a light streak, which the colour alone does not tell). A pixel's share of ink is read off
+    the line from the ground round the words (inpainted) to the old ink, or, where the two are alike, the letters' own
+    coverage; the new ink is laid at that share over the new ground. where: the panel less what keeps its colours;
+    done: the words the panel's own re-inking took (left as they are). words: the re-inked share is recorded there
+    (the plates)."""
+    from . import modern
+    i_old, i_new = ink(old_t), ink(new_t)
+    sure = (s_raw > INK_CORE) & where
+    if sure.sum() > INK_SURE:                   # the print's own ink: some sets' is black, (0, 0, 8) on sv04-058
+        i_old = np.median(c[sure], 0)
+    like = np.linalg.norm(c - i_old, axis=-1) < WORD_NEAR
+    letters = _text_glyphs(c, i_old, where).astype(np.float32)
+    cov = modern.moves_as_printed(c, card).get("text")
+    if cov is not None and (cov > 0.5).any():
+        glyph = cov > 0.5
+        on_ink = (s_raw > 0.5) | like
+        n, lab = cv2.connectedComponents(cv2.dilate(glyph.astype(np.uint8), np.ones(WORD_JOIN, np.uint8)))
+        hit = (np.bincount(lab[glyph], weights=on_ink[glyph], minlength=n)
+               / np.maximum(np.bincount(lab[glyph], minlength=n), 1))
+        agree = (hit > WORD_AGREE)[lab] & (lab > 0) & where
+        letters = np.maximum(letters, np.where(agree & like, cov, 0))
+    core = letters > 0.5
+    if not core.any():
+        return out
+    hole = dilate(core, WORD_REACH + 1)
+    ground = cv2.inpaint(np.clip(c, 0, 255).astype(np.uint8), hole.astype(np.uint8), 3,
+                         cv2.INPAINT_TELEA).astype(np.float32)
+    to = i_old - ground
+    span = (to * to).sum(-1)
+    share = np.clip(((c - ground) * to).sum(-1) / np.maximum(span, 1), 0, 1)
+    share = np.where(span > WORD_APART ** 2, share, letters)          # ink the ground's colour: the letters' shape
+    s = np.where(dilate(core, WORD_REACH) & where & ~done, np.maximum(share, letters), 0)
+    new_ground = cv2.inpaint(np.clip(out, 0, 255).astype(np.uint8), hole.astype(np.uint8), 3,
+                             cv2.INPAINT_TELEA).astype(np.float32)
+    s3 = s[..., None]
+    out = np.where(s3 > 0, s3 * i_new + (1 - s3) * new_ground, out)
+    np.maximum(words, s.astype(np.float32), out=words)
+    return out
 
 
 def _band_print(c):
@@ -1026,20 +1277,43 @@ def _glitter(c, out, w, card, old_t, new_t, fam=MEGA):
 
 
 def _band(c, out, card, old_t, new_t, fam=SV):
-    """An SV ex's band on the new type: a pixel its old type's colour explains (within the band's spread; less and less
-    so to twice it), or on a dark band any darker shade, moves by the change of colour there, its grain scaled to the
-    new type's (never grown: a dark type's mottling would show as specks on a light one). The frame's pieces, the
-    row's icons, the footer's print and art unlike the band keep theirs."""
+    """An SV ex's band on the new type. The print's own band colour (fitted where it lies within BAND_SEED spreads of
+    the type's field) explains a pixel that is a shade of it (BAND_SHADE) within the band's spread (less and less so to
+    twice it), or on a dark band any darker one: it takes that shade of the new type's colour, its grain scaled to the
+    new type's (never grown: a dark type's mottling would show as specks on a light one). Light over the band (a Tera
+    ex's streaks) is screened onto the new colour (_lit). The frame's pieces, the row's icons, the footer's print and
+    art unlike the band keep theirs."""
     t_old, spread_old = band_field(old_t, fam)
     t_new, spread_new = band_field(new_t, fam)
-    d = np.abs(c - t_old).max(-1)
-    band = zone(fam.glitter) & ~band_fixed(fam)
-    lum_t = float(np.median(luminance(t_old)[band]))
-    shade = (luminance(c) < lum_t + spread_old) if lum_t < BAND_DARK else np.zeros(d.shape, bool)   # a dark band's shades
-    share = (np.maximum(np.clip(2 - d / spread_old, 0, 1), shade) * band
-             * ~_foot_print(c, t_old, (d > spread_old) & ~shade) * (1 - row_icons(card, reach=0)))[..., None]
-    target = t_new + (c - t_old) * min(1.0, spread_new / spread_old)
-    return share * target + (1 - share) * out
+    band = zone(fam.glitter) & ~frame_pieces(fam)
+    icons = row_icons(card, reach=0)
+    seed = (band & (np.abs(c - t_old).max(-1) < BAND_SEED * spread_old) & ~dilate(_band_print(c), 2)
+            & (row_icons(card, reach=4) == 0))
+    own = t_old
+    if seed.sum() > 1000:
+        steps = [(BAND_OWN * k, BAND_OWN * k) for k in (1, 4, 16)]
+        own = np.where(band[..., None], _fit([c], [seed], steps), t_old)
+    grain = min(1.0, spread_new / spread_old)
+    d = np.abs(c - own).max(-1)
+    near = np.clip(2 - d / spread_old, 0, 1)                    # the band's colour, its grain on it
+    moved = t_new + (c - own) * grain
+    lum_t = float(np.median(luminance(own)[band]))
+    band &= ~(dilate(band_pieces(fam), 1) if lum_t < BAND_DARK else band_pieces(fam))
+    if lum_t < BAND_DARK:                       # a dark band's shades, any hue: they move as it does
+        shade = (luminance(c) < lum_t + spread_old).astype(np.float32)
+        shaded = moved
+    else:                                       # a light band's shades (a shadow under the rule box): the new one's
+        k = (c * own).sum(-1) / np.maximum((own * own).sum(-1), 1)
+        lo, lo_all, hi_all, hi = BAND_SHADE
+        in_k = np.clip(np.minimum((k - lo) / (lo_all - lo), (hi - k) / (hi - hi_all)), 0, 1)
+        shade = np.clip(2 - np.abs(c - k[..., None] * own).max(-1) / spread_old, 0, 1) * in_k
+        shaded = k[..., None] * t_new + (c - k[..., None] * own) * grain
+    unlike = (d > spread_old) & (shade < 0.5)
+    share = (np.maximum(near, shade) * band * ~_foot_print(c, own, unlike) * (1 - icons))[..., None]
+    m = np.clip(near / np.maximum(shade, 1e-6), 0, 1)[..., None]    # what the colour explains moves as it
+    out = share * (m * moved + (1 - m) * shaded) + (1 - share) * out
+    lit = band & ~_foot_print(c, own, shade < 0.5) & (icons == 0)
+    return _lit(c, out, own, t_new, lit)
 
 
 def _foot_print(c, band, unlike):
@@ -1051,7 +1325,8 @@ def _foot_print(c, band, unlike):
     light = ((c.min(-1) > np.where(zone([SV_FOOT_BOXES]), FOOT_BOX_WHITE, FOOT_WHITE))
              & (c.max(-1) - c.min(-1) < FOOT_GREY) & (luminance(c) > luminance(band) + FOOT_LIFT))
     keyline = light & dilate(dark, 2) & foot
-    return (fill_holes(keyline, max_area=FOOT_HOLE) | dilate(dark & unlike, FOOT_KEYLINE)) & foot
+    closed = cv2.morphologyEx(keyline.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) > 0
+    return (fill_holes(closed, max_area=FOOT_HOLE) | keyline | dilate(dark & unlike, FOOT_KEYLINE)) & foot
 
 
 def _row_words(out, card, s_raw, old_t, new_t, fam=MEGA):
@@ -1078,10 +1353,13 @@ def recolour(rgba, card, new_type, plate=None):
     if frame_of(card_id, card) != "dr":            # no type colour on the frame: the icon only
         out[..., :3] = swap_icon(c, new_type, fam=fam)
     else:
-        w = plate if plate is not None else foil.plate(foil.printings(card_id)["base"])
-        e = etch_of(card_id)
-        own = own_mask(c, card, fam) if not fam.yellow_name else None    # an SV ex: no etch marks its icons
-        rgb, s_raw = _panel(c, w, e, old_t, new_type, words, fam, own)
+        if fam.tinted:
+            w = plate if plate is not None else foil.plate(foil.printings(card_id)["base"])
+            e = etch_of(card_id)
+            own = own_mask(c, card, fam) if not fam.yellow_name else None    # an SV ex: no etch marks its icons
+            rgb, s_raw = _panel(c, w, e, old_t, new_type, words, fam, own, card)
+        else:                                       # a Stellar Tera ex's crystal panel, the same on every type
+            rgb, s_raw = c.copy(), ink_share(c, old_t)
         rgb = _band(c, rgb, card, old_t, new_type, fam) if fam.band else _glitter(c, rgb, w, card, old_t, new_type, fam)
         if (old_t == "Darkness") != (new_type == "Darkness"):
             rgb = _row_words(rgb, card, s_raw, old_t, new_type, fam)
@@ -1113,9 +1391,11 @@ def plate(img, old_t, new_t, words, fam=MEGA):
 def build_all():
     """Build and cache every type's assets, of both families (minutes, once; needs the TCG Live extract)."""
     from . import fairy
-    for fam in (MEGA, SV):
+    for fam in (MEGA, SV, STELLAR):
         for lay in fam.layout_refs:
             bar_alpha(lay, fam)
+        if fam.base is not None:                # the rest is its base family's
+            continue
         for t in TYPES:
             if t in DERIVED and not fairy.available():
                 continue

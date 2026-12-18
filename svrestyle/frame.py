@@ -253,6 +253,63 @@ def profile(type_name):
             "ink": np.array([255, 255, 255] if light else DARK_INK, np.float32)}
 
 
+# The translucent type panel under the window bar, as the Scarlet & Violet ex Double Rares print it: the art under it
+# mapped per channel, a + b * art (the type's tint and how much of the art shows), fitted as the Mega ex frame's is
+# (megaex.panel_params): on each print, the quantiles of its plain panel (no words: within PANEL_PLAIN of its 15 px
+# median) against those of its art window above the bar; the median over the type's prints (megaretype.SV_SOURCES,
+# Stellar Tera ex left out: their panel is crystal). Rows PANEL_FROM down to the bottom border, as printed.
+PANEL_FIT_ROWS, PANEL_FIT_COLS, PANEL_ART_ROWS, PANEL_PLAIN = (600, 860), (80, 665), (150, 470), 18
+PANEL_QS = np.arange(5, 96, 5)
+PANEL_FROM = BAR_Y0
+SV_PANEL_VERSION = 1
+
+
+def sv_panel_params(type_name):
+    """(a, b) per channel: the type's panel over art x is a + b * x."""
+    from . import fairy, megaretype
+    base = refs.DERIVED.get(type_name, type_name)
+    out = _asset(f"sv-panel-v{SV_PANEL_VERSION}-{base}.npz")
+    if not out.exists():
+        fits = []
+        for cid in megaretype.SV_SOURCES[base]:
+            try:
+                if megaretype.stellar(cid):
+                    continue
+                scan = tcg.scan(cid)[..., :3]
+            except Exception:                        # noqa: BLE001 - a print that will not load is left out
+                continue
+            med = cv2.medianBlur(np.clip(scan, 0, 255).astype(np.uint8), 15).astype(np.float32)
+            plain = np.abs(scan - med).max(-1) < PANEL_PLAIN
+            (y0, y1), (x0, x1) = PANEL_FIT_ROWS, PANEL_FIT_COLS
+            panel = scan[y0:y1, x0:x1][plain[y0:y1, x0:x1]]
+            a0, a1 = PANEL_ART_ROWS
+            art = scan[a0:a1, x0:x1].reshape(-1, 3)
+            qp, qa = np.percentile(panel, PANEL_QS, axis=0), np.percentile(art, PANEL_QS, axis=0)
+            fit = []
+            for ch in range(3):
+                slope, offset = np.polyfit(qa[:, ch], qp[:, ch], 1)
+                fit.append((offset, max(slope, 0.0)))
+            fits.append(fit)
+        if not fits:
+            raise SystemExit(f"no Scarlet & Violet ex print of {base} to fit its panel on")
+        fits = np.median(np.array(fits), 0)
+        np.savez(out, a=fits[:, 0], b=fits[:, 1])
+    d = np.load(out)
+    a, b = d["a"].astype(np.float32), d["b"].astype(np.float32)
+    if type_name in refs.DERIVED:                   # Fairy: Psychic's tint in Fairy's colours
+        a = fairy.colour((a + 127.5 * b)[None])[0] - 127.5 * b
+    return a, b
+
+
+def sv_panel(art, type_name, top=PANEL_FROM):
+    """The art (RGBA) with the type's translucent panel laid over it from the window bar (row top) down."""
+    a, b = sv_panel_params(type_name)
+    out = art.copy()
+    rows, cols = slice(top, PANEL_Y1), slice(INNER_X0, INNER_X1)
+    out[rows, cols, :3] = np.clip(a + b * art[rows, cols, :3], 0, 255)
+    return out
+
+
 def ex_logo():
     """(crop, alpha, left x, right x) of the printed ex logo on Absol's name bar. Its dark outline is not closed in
     the scan, so the silhouette is bright face + warm near-black outline, closed and hole-filled."""

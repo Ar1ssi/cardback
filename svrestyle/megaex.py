@@ -58,8 +58,9 @@ TYPES = tuple(megaretype.SOURCES)
 # the window bar over rows 484-520, the weakness row's upper rule from y 872; the glitter strip lies left of the panel.
 BORDER_L, BORDER_R, BAR_BOTTOM = 28, 704, 95
 WINDOW_BAR = (28, 484, 704, 520)
-PANEL = (43, 520, 704, 872)
+PANEL = (43, 520, 704, 873)              # to the weakness row's rule's top (row 872 is the panel's)
 STRIP_L = (28, 520, 43, 872)
+OPEN_ROWS = (478, 528)                   # the window bar (megaclean.WBAR_ROWS from 478) and its shadow (to 526)
 BOTTOM = 872
 # What each print sets for itself, taken off the assets and set again.
 NAME_BOX, HP_BOX = (136, 24, 476, 97), (512, 20, 642, 98)
@@ -640,32 +641,64 @@ def keep_mask():
 
 
 def name_card(card):
-    """The card as the name bar sets it: "Mega <Name>" at the name's full size, no small prefix."""
+    """The card as the name bar sets it: "Mega <Name>" at the name's full size, no small prefix; another prefix (a
+    regional form's, Dawn Wings) stays small, as the ex prints set it."""
+    if card.get("prefix", "") not in ("", "Mega"):
+        return {**card, "family": "ex"}
     full = f"{card.get('prefix', '')} {card['name']}".strip()
     return {**card, "prefix": "", "name": full, "family": "ex"}
 
 
-def compose_card(card, art, panel_mix=1.0, panel_pop=None, pop=None, exclude=(), layout=None, keep=True, printed="b"):
+def compose_card(card, art, panel_mix=1.0, panel_pop=None, pop=None, exclude=(), layout=None, keep=True, printed="b",
+                 badge=True, rule=None, portrait=None, clean=False, hybrid=False, text_ink=None):
     """-> RGBA float32 733x1024. card: compose's card dict (type, prefix "Mega", name, hp, abilities, attacks,
     weakness, resistance, retreat, illustrator, reg_mark, set_code, number, year, stage, evolves_from); art: full-bleed
     RGB(A) 733x1024. panel_mix: the panel's share over the art (1: as printed); panel_pop (HxW 0..1): where the panel
     thins; pop (HxW 0..1): where the frame thins and the art shows; keep: the KEEP pieces (name bar, badge, weakness
     row to the foot) stay whole there. layout: the text block's layout (default mega_layout). printed: the frame's
     rendering, "a" or "b" (printing; set_printing of the card's set). Words are set after the frame, so they stay
-    on top of what pops."""
+    on top of what pops. badge: the "Mega-Evolved form of" badge (False: a card that is no Mega, a GX set in this
+    frame, shows the art there; a Stage card's "Evolves from" strip then runs on to where the ex cards end theirs).
+    rule: None (as printed: the Mega Evolution ex rule) or ("ex", prizes): the rule box re-lettered as the Pokemon ex
+    rule (exrule.py). portrait: (rgb, alpha) for the evolution portrait (default: stage.portrait's). clean: the frame
+    with its typed parts made again (megaclean.frame: no smears where the prints' names were, no splash colours);
+    without the badge, the under-bar of the Mega Evolution sets' ex that are no Mega (megaclean.underbar).
+    hybrid: the hybrid look (compose's "hybrid", made for an XY Mega's illustration): no panel, no window bar
+    or its shadow (OPEN_ROWS) and no glitter strip beside the panel (STRIP_L): the art runs behind the abilities and
+    attacks to the border, set white with a dark keyline (compose.ART_EDGE), their red names with a white one; or in
+    text_ink: (fill RGB, keyline or None), as the illustration was made for (an XY Mega's: XY's own ink)."""
     t = card["type"]
     st = min(int(card.get("stage") or 0), 2) if card.get("stage") != stage.MEGA else 1
     named = name_card(card)
     canvas = np.zeros((H, W, 4), np.float32)
     canvas[..., :3] = art[..., :3]
-    # panel
-    m = box(PANEL).astype(np.float32) * panel_mix
+    # panel (clean: from the row under the window bar, as the prints have it: megaclean.PANEL_TOP)
+    m = box(PANEL).astype(np.float32) * (0.0 if hybrid else panel_mix)
+    if clean and not hybrid:
+        from . import megaclean
+        m[megaclean.PANEL_TOP:PANEL[1], PANEL[0]:PANEL[2]] = panel_mix
     if panel_pop is not None:
         m = m * (1 - panel_pop)
     canvas[..., :3] = canvas[..., :3] * (1 - m[..., None]) + panel(art[..., :3], t, exclude) * m[..., None]
     # frame
-    rgb, fa = frame_of(t, st, exclude, printed)
-    fa = fa.copy()
+    if clean:                           # without the badge: the under-bar the ex that are no Mega print there
+        from . import megaclean
+        rgb, fa = megaclean.frame(t, st, printed, badge=badge)
+    else:
+        rgb, fa = frame_of(t, st, exclude, printed)
+    rgb, fa = rgb.copy(), fa.copy()
+    if not badge and not clean:         # no Mega: its badge band off, the art there; the border where it overhangs
+        x0, y0, x1, y1 = megarule.BADGE  # it: the border's own rows from under the badge, mirrored up
+        fa[BAR_BOTTOM + 1:y1, x0:BORDER_R] = 0
+        rows = np.arange(BAR_BOTTOM + 1, y1)
+        rgb[rows, BORDER_R:] = rgb[2 * y1 - rows, BORDER_R:]
+    if hybrid:                          # no panel: the window bar, its shadow and the strip beside the panel off
+        y0, y1 = OPEN_ROWS
+        fa[y0:y1, BORDER_L:BORDER_R] = 0
+        fa[box(STRIP_L)] = 0
+    if rule is not None:
+        from . import exrule
+        rgb = exrule.reletter(rgb, printed, *rule)
     if pop is not None:
         fa *= 1 - pop * ((1 - keep_mask()) if keep else 1)
     canvas[..., :3] = canvas[..., :3] * (1 - fa[..., None]) + rgb * fa[..., None]
@@ -678,15 +711,16 @@ def compose_card(card, art, panel_mix=1.0, panel_pop=None, pop=None, exclude=(),
     if st:
         sprite = meframe.stage_sprite(st)
         stage.paste(canvas, sprite, stage.part_mask(("disc",)))
-        pic = stage.portrait(named)
+        pic = portrait if portrait is not None else stage.portrait(named)
         if pic is not None:
             stage.put_portrait(canvas, *pic)
         stage.evolves_line(canvas, card["evolves_from"], min(stage.EVOLVES_RIGHT, stage.MEGA_STRIP_END - stage.STRIP_PAD))
-    brgb, ba = megarule.rebuilt_badge(named)
-    x0, y0, x1, y1 = megarule.BADGE
-    with layers.kind("badge"):
-        canvas[y0:y1, x0:x1, :3] = canvas[y0:y1, x0:x1, :3] * (1 - ba[..., None]) + brgb * ba[..., None]
-        layers.record(np.pad(ba, ((y0, H - y1), (x0, W - x1))))
+    if badge:
+        brgb, ba = megarule.rebuilt_badge(named)
+        x0, y0, x1, y1 = megarule.BADGE
+        with layers.kind("badge"):
+            canvas[y0:y1, x0:x1, :3] = canvas[y0:y1, x0:x1, :3] * (1 - ba[..., None]) + brgb * ba[..., None]
+            layers.record(np.pad(ba, ((y0, H - y1), (x0, W - x1))))
     hp_ink = compose.WHITE if white_text(t) else HP_INK
     # the name as the composers set it (their room for the logo), then the logo LOGO_GAP px past the name's yellow, as
     # the prints set it
@@ -703,8 +737,9 @@ def compose_card(card, art, panel_mix=1.0, panel_pop=None, pop=None, exclude=(),
     with layers.kind("logo"):
         if x is not None:
             put_sprite(canvas, sprite, x, sprite[3])
-    fill = ink(t)
-    compose.text_block(canvas, card, fill, None, layout=layout or mega_layout, min_tracking=compose.EX_MIN_TRACK)
+    fill, edge = text_ink or ((compose.WHITE.copy(), compose.ART_EDGE) if hybrid else (ink(t), None))
+    compose.text_block(canvas, card, fill, edge, layout=layout or mega_layout, min_tracking=compose.EX_MIN_TRACK)
+    fill = ink(t)                                         # the weakness row lies on the band, as printed
     row(canvas, card, fill, exclude)
     # compose's copyright line is set off the card; the prints' is heavier and darker (Gill Sans Medium, COPYRIGHT)
     compose.footer(canvas, card, white_text(t), shift={"copyright": (0, H)})

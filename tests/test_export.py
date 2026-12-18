@@ -82,6 +82,12 @@ class Records(unittest.TestCase):
         self.assertEqual(modern_ex["name"], "Tyranitar ex")
         regular_modern = export.tcgdex_record(pokemon(family="regular"), "modern", SET_ID, "004", {"id": "sv01-001"})
         self.assertEqual(regular_modern["name"], "Tyranitar")
+        self.assertNotIn("subtypes", modern_ex)
+
+    def test_a_tera_ex_keeps_its_rule_in_the_simulator(self):
+        tera = export.tcgdex_record(pokemon(family="ex", tera=True, type="Fire"), "modern", SET_ID, "005",
+                                    {"id": "sv03-125", "edits": {"type": "Fire"}})
+        self.assertEqual((tera["suffix"], tera["subtypes"], tera["types"]), ("ex", ["ex", "Tera"], ["Fire"]))
 
     def test_mega_stage_follows_the_pre_evolution(self):
         mega = pokemon(stage=3, name="Tyranitar", evolves_from="Pupitar")
@@ -106,6 +112,23 @@ class Records(unittest.TestCase):
         fossil = export.tcgdex_record(trainer(kind="Item", hp="50", abilities=[{"name": "Dig", "effect": "x"}]), "trainer",
                                       SET_ID, "006", {"id": "sm1-1"})
         self.assertEqual((fossil["trainerType"], fossil["hp"], fossil["abilities"][0]["type"]), ("Item", 50, "Ability"))
+        # a Trainer converted to an ACE SPEC (Black & White's, the GX-attack Z-Crystals) is one in the simulator too
+        zc = export.tcgdex_record(trainer(kind="Tool", rarity="rare", ace_convert=True), "trainer", SET_ID, "007",
+                                  {"id": "sm11-195"})
+        self.assertEqual(zc["rarity"], "ACE SPEC Rare")
+        self.assertTrue(export.is_ace_record(zc))
+        # a Z-Crystal's GX attack (zgx.py): named "... GX" (the simulator's isGxAttack), its text in the reminder, the
+        # card lending the GX attack; plain with the switch off
+        attack = {"cost": ["Colorless"] * 4, "name": "Speeding Skystrike", "damage": "180", "effect": "Shield."}
+        z = trainer(kind="Tool", rarity="uncommon", gx=True, ace_spec=False, attacks=[attack],
+                    effect="It can use the attack on this card.")
+        gx = export.tcgdex_record(z, "trainer", SET_ID, "008", {"id": "sm11-195"})
+        self.assertEqual((gx["attacks"][0]["name"], gx["rarity"]), ("Speeding Skystrike GX", "Uncommon"))
+        self.assertEqual(gx["attacks"][0]["effect"], "Shield. (You can't use more than 1 GX attack in a game.)")
+        self.assertEqual(gx["effect"], "It can use the GX attack on this card.")
+        plain = export.tcgdex_record({**z, "gx": False}, "trainer", SET_ID, "009", {"id": "sm11-195"})
+        self.assertEqual((plain["attacks"][0]["name"], plain["effect"]),
+                         ("Speeding Skystrike", "It can use the attack on this card."))
 
     def test_set_code_and_id(self):
         self.assertEqual(export.set_id_for("HBW"), "customhbw")
@@ -440,13 +463,15 @@ class Push(unittest.TestCase):
         self.set_dir = self.root / SET_ID
         self.renders = []
         self.makes_foil = True                     # False: a render with foil asked for comes back without any
+        self.ex = set()                            # the cards the fake read lays out as ex
 
     def tearDown(self):
         self._tmp.cleanup()
 
     def push(self, items, force=False, title="Homebrew Wave 1", **extra):
         reads = {"swsh3-88": ("me", pokemon()), "base1-91": ("trainer", trainer()),
-                 "swsh3-89": ("me", pokemon(id="swsh3-89", name="Larvitar", stage=0, evolves_from=""))}
+                 "swsh3-89": ("ex" if "swsh3-89" in self.ex else "me",
+                              pokemon(id="swsh3-89", name="Larvitar", stage=0, evolves_from=""))}
 
         def render(card_id, edits=None, style="hybrid", attacks=True, foil=False):
             self.renders.append(card_id)
@@ -486,24 +511,59 @@ class Push(unittest.TestCase):
         r = self.push([{"id": "swsh3-88", "edits": {"hp": "190"}}, {"id": "base1-91", "style": "panel"}])
         self.assertEqual(self.renders, ["base1-91"])
 
-    def test_reordering_moves_kept_cards_without_rendering(self):
+    def test_reordering_keeps_every_cards_number_and_renders_nothing(self):
         self.push([{"id": "swsh3-88"}, {"id": "base1-91"}])
         self.renders.clear()
         r = self.push([{"id": "base1-91"}, {"id": "swsh3-88"}])
         self.assertEqual((r["rendered"], r["reused"], self.renders), (0, 2, []))
         cards = sorted(self.record()["cards"], key=lambda c: c["id"])        # set.json lists the cards in display order
         self.assertEqual([(c["id"], c["custom"]["source"], c["image"]) for c in cards], [
-            (f"{SET_ID}-001", "base1-91", f"/src/assets/custom-sets/{SET_ID}/001"),
-            (f"{SET_ID}-002", "swsh3-88", f"/src/assets/custom-sets/{SET_ID}/002")])
-        self.assertEqual((self.color_of("001"), self.color_of("002")), ("b", "r"))
+            (f"{SET_ID}-001", "swsh3-88", f"/src/assets/custom-sets/{SET_ID}/001"),
+            (f"{SET_ID}-002", "base1-91", f"/src/assets/custom-sets/{SET_ID}/002")])
+        self.assertEqual((self.color_of("001"), self.color_of("002")), ("r", "b"))
 
     def test_a_shorter_list_removes_card_folders_and_keeps_other_files(self):
         self.push([{"id": "swsh3-88"}, {"id": "base1-91"}, {"id": "swsh3-89"}])
         (self.set_dir / "ENGINE-CHECK.md").write_text("# not ours")
         r = self.push([{"id": "swsh3-89"}])
-        self.assertEqual((r["rendered"], r["removed"]), (0, ["002", "003"]))
-        self.assertEqual(sorted(p.name for p in self.set_dir.iterdir()), ["001", "CHANGELOG.md", "ENGINE-CHECK.md", "set.json"])
-        self.assertEqual(self.color_of("001"), "g")
+        self.assertEqual((r["rendered"], r["removed"]), (0, ["001", "002"]))
+        self.assertEqual(sorted(p.name for p in self.set_dir.iterdir()), ["003", "CHANGELOG.md", "ENGINE-CHECK.md", "set.json"])
+        self.assertEqual(self.color_of("003"), "g")
+
+    def test_taking_a_card_out_leaves_its_number_empty_and_a_new_card_goes_on_the_end(self):
+        self.push([{"id": "swsh3-88"}, {"id": "base1-91"}, {"id": "swsh3-89"}])
+        self.renders.clear()
+        r = self.push([{"id": "swsh3-88"}, {"id": "swsh3-89"}])
+        self.assertEqual((r["rendered"], r["removed"], self.renders), (0, ["002"], []))
+        self.assertEqual(sorted((c["custom"]["source"], c["localId"]) for c in self.record()["cards"]),
+                         [("swsh3-88", "001"), ("swsh3-89", "003")])
+        r = self.push([{"id": "swsh3-88"}, {"id": "base1-91"}, {"id": "swsh3-89"}])
+        self.assertEqual(sorted((c["custom"]["source"], c["localId"]) for c in self.record()["cards"]),
+                         [("base1-91", "004"), ("swsh3-88", "001"), ("swsh3-89", "003")],
+                         "the emptied number 002 is not given to the card that comes back")
+
+    def test_stable_numbers_fill_gaps_only_when_the_set_is_out_of_numbers(self):
+        self.push([{"id": "swsh3-88"}, {"id": "base1-91"}])
+        rec = self.record()
+        for card in rec["cards"]:                    # swsh3-88 holds the last number, 5000
+            if card["custom"]["source"] == "swsh3-88":
+                card["localId"] = "5000"
+        (self.set_dir / "set.json").write_text(json.dumps(rec), encoding="utf-8")
+        self.assertEqual(export.stable_numbers([{"id": "swsh3-88"}, {"id": "base1-91"}, {"id": "swsh3-89"}], self.set_dir),
+                         ["5000", "002", "001"])
+
+    def test_stable_numbers_go_to_four_digits_after_999(self):
+        self.push([{"id": "swsh3-88"}, {"id": "base1-91"}])
+        rec = self.record()
+        for card in rec["cards"]:
+            if card["custom"]["source"] == "swsh3-88":
+                card["localId"] = "999"
+        (self.set_dir / "set.json").write_text(json.dumps(rec), encoding="utf-8")
+        self.assertEqual(export.stable_numbers([{"id": "swsh3-88"}, {"id": "base1-91"}, {"id": "swsh3-89"}], self.set_dir),
+                         ["999", "002", "1000"])
+        self.assertTrue(export.CARD_DIR.fullmatch("1000") and export.FOIL_FILE.fullmatch("1000-etch.webp"))
+        self.assertFalse(export.CARD_DIR.fullmatch("0999") or export.FOIL_FILE.fullmatch("0999-etch.webp"))
+        self.assertEqual(export.stable_numbers([{"id": "swsh3-89"}], self.set_dir / "nope"), ["001"])
 
     def foil_json(self):
         return json.loads((self.set_dir / "foil.json").read_text(encoding="utf-8"))
@@ -535,7 +595,7 @@ class Push(unittest.TestCase):
         self.assertEqual((again["rendered"], again["reused"], again["written"], again["unchanged"]), (0, 2, [], 9))
         self.assertEqual(self.renders, [])
 
-    def test_an_edit_makes_the_foil_again_and_a_reorder_moves_it_with_its_card(self):
+    def test_an_edit_makes_the_foil_again_and_a_reorder_leaves_it_with_its_card(self):
         a, b, c = {"id": "swsh3-88", "foil": True}, {"id": "base1-91"}, {"id": "swsh3-89", "foil": True}
         self.push([a, b, c])
         self.assertEqual((sorted(self.foil_json()["cards"]), self.foil_files()),
@@ -544,9 +604,9 @@ class Push(unittest.TestCase):
         r = self.push([c, a, b])
         self.assertEqual((r["rendered"], r["reused"], self.renders), (0, 3, []), "a reorder renders nothing")
         self.assertEqual((sorted(self.foil_json()["cards"]), self.foil_files()),
-                         (["001", "002"], ["001-front.webp", "001-wp.webp", "002-front.webp", "002-wp.webp"]))
-        self.assertEqual((self.foil_color("001"), self.foil_color("002")), ("g", "r"), "each foil went with its card")
-        self.assertEqual(self.foil_json()["cards"]["002"]["front"], "002-front.webp")
+                         (["001", "003"], ["001-front.webp", "001-wp.webp", "003-front.webp", "003-wp.webp"]))
+        self.assertEqual((self.foil_color("001"), self.foil_color("003")), ("r", "g"), "each foil stayed with its card")
+        self.assertEqual(self.foil_json()["cards"]["003"]["front"], "003-front.webp")
         edited = {**a, "edits": {"hp": "190"}}
         self.renders.clear()
         r = self.push([c, edited, b])
@@ -600,13 +660,45 @@ class Push(unittest.TestCase):
         self.assertEqual((r["rendered"], r["reused"], self.renders), (0, 2, []))
         self.assertEqual(export.plan_set(items, self.set_dir)["unchanged"], 2)
 
+    def test_a_gx_pushed_before_its_holofoil_could_be_made_is_made_again_once(self):
+        # GX kept as printed had no holofoil (NO_FOIL) before foil.build_gx: the next push makes them again, with it
+        self.makes_foil = False
+        items = [{"id": "swsh3-88", "foil": True}, {"id": "base1-91"}]
+        self.push(items)
+        record = self.record()
+        record["cards"][0]["custom"]["layout"] = "gx"
+        (self.set_dir / "set.json").write_text(json.dumps(record), encoding="utf-8")
+        plan = export.plan_set(items, self.set_dir)
+        self.assertEqual(([(i["id"], s) for i, _, s in plan["changed"]], plan["unchanged"]), ([("swsh3-88", "foil")], 1))
+        self.makes_foil = True
+        self.renders.clear()
+        r = self.push(items)
+        self.assertEqual((r["rendered"], self.renders), (1, ["swsh3-88"]))
+        self.assertNotEqual(self.record()["cards"][0]["custom"]["files"]["foil"], export.NO_FOIL)
+
+    def test_a_vmax_pushed_before_its_holofoil_could_be_made_is_made_again_once(self):
+        # VMAX kept as printed had no holofoil (NO_FOIL) before foil.build_vmax: the next push makes them again, with it
+        self.makes_foil = False
+        items = [{"id": "swsh3-88", "foil": True}, {"id": "base1-91"}]
+        self.push(items)
+        record = self.record()
+        record["cards"][0]["custom"]["layout"] = "vmax"
+        (self.set_dir / "set.json").write_text(json.dumps(record), encoding="utf-8")
+        plan = export.plan_set(items, self.set_dir)
+        self.assertEqual(([(i["id"], s) for i, _, s in plan["changed"]], plan["unchanged"]), ([("swsh3-88", "foil")], 1))
+        self.makes_foil = True
+        self.renders.clear()
+        r = self.push(items)
+        self.assertEqual((r["rendered"], self.renders), (1, ["swsh3-88"]))
+        self.assertNotEqual(self.record()["cards"][0]["custom"]["files"]["foil"], export.NO_FOIL)
+
     def test_foil_follows_its_cards_out_of_the_set(self):
         a, c = {"id": "swsh3-88", "foil": True}, {"id": "swsh3-89", "foil": True}
         self.push([a, c])
         self.assertEqual(sorted(self.foil_json()["cards"]), ["001", "002"])
         self.push([c])
-        self.assertEqual((sorted(self.foil_json()["cards"]), self.foil_files(), self.foil_color("001")),
-                         (["001"], ["001-front.webp", "001-wp.webp"], "g"), "the dropped card's row and textures went")
+        self.assertEqual((sorted(self.foil_json()["cards"]), self.foil_files(), self.foil_color("002")),
+                         (["002"], ["002-front.webp", "002-wp.webp"], "g"), "the dropped card's row and textures went")
         (self.set_dir / "foil" / "notes.txt").write_text("not a texture")
         self.push([{"id": "swsh3-89"}])                                # foil turned off: nothing is left of it
         self.assertFalse((self.set_dir / "foil.json").exists())
@@ -622,6 +714,27 @@ class Push(unittest.TestCase):
         r = self.push([{"id": "swsh3-88"}, {"id": "base1-91"}])
         self.assertEqual((r["rendered"], self.renders), (2, ["swsh3-88", "base1-91"]))
         self.assertEqual(self.record()["code"], "HBW")
+
+    def test_force_ex_renders_only_the_ex_cards_again(self):
+        items = [{"id": "swsh3-88"}, {"id": "base1-91"}, {"id": "swsh3-89"}]
+        self.ex = {"swsh3-89"}
+        self.push(items)
+        self.renders.clear()
+        r = self.push(items, force=export.EX_AGAIN)
+        self.assertEqual((r["rendered"], r["reused"], self.renders), (1, 2, ["swsh3-89"]))
+
+    def test_force_v_renders_only_the_v_kept_a_v_again(self):
+        items = [{"id": "swsh3-88"}, {"id": "base1-91"}, {"id": "swsh3-89"}]
+        self.push(items)
+        record = self.record()
+        for rec in record["cards"]:                                         # as a V kept a V's record says
+            if rec["custom"]["source"] == "swsh3-89":
+                rec["custom"]["layout"] = export.V_LAYOUT
+        (self.set_dir / "set.json").write_text(json.dumps(record), encoding="utf-8")
+        self.renders.clear()
+        r = self.push(items, force=export.V_AGAIN)
+        self.assertEqual((r["rendered"], r["reused"], self.renders), (1, 2, ["swsh3-89"]))
+        self.assertEqual(gui._force("v"), export.V_AGAIN)
 
     def test_images_that_are_not_the_ones_the_record_names_are_rendered_again(self):
         self.push([{"id": "swsh3-88"}, {"id": "base1-91"}])
@@ -708,10 +821,21 @@ class Push(unittest.TestCase):
         self.assertEqual(plan["removed"], [("swsh3-89", "Larvitar")])
         self.assertEqual((plan["moved"], plan["unchanged"]), (0, 0), "the cards keep their places")
         moved = export.plan_set([cards[2], cards[0], cards[1]], self.set_dir)
-        self.assertEqual((moved["moved"], moved["unchanged"], moved["removed"]), (3, 3, []), "a reorder renumbers them")
+        self.assertEqual((moved["moved"], moved["unchanged"], moved["removed"]), (0, 3, []), "a reorder renumbers nothing")
         self.assertEqual(self.renders, [], "planning renders nothing")
         self.assertEqual(export.existing_title(self.set_dir), "Homebrew Wave 1")
         self.assertEqual(export.existing_title(self.set_dir / "nope"), "")
+
+    def test_an_empty_second_type_is_no_change_to_a_card_pushed_before_dual_types(self):
+        self.push([{"id": "swsh3-88", "edits": {"hp": "190"}}])
+        self.renders.clear()
+        saved_now = {"id": "swsh3-88", "edits": {"hp": "190", "type2": ""}}      # the editor saves type2 "" now
+        plan = export.plan_set([saved_now], self.set_dir)
+        self.assertEqual((plan["changed"], plan["unchanged"]), ([], 1))
+        r = self.push([saved_now])
+        self.assertEqual((r["rendered"], r["reused"], self.renders), (0, 1, []))
+        dual = {"id": "swsh3-88", "edits": {"hp": "190", "type2": "Water"}}
+        self.assertEqual(len(export.plan_set([dual], self.set_dir)["changed"]), 1, "a real second type is a change")
 
     def strip_digests(self, *local_ids):
         """The set as an export from before records kept image digests wrote it (those cards, or all)."""

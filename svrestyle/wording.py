@@ -63,6 +63,11 @@ TERMS = (
     ("Stage 2", False),
     ("Pokémon-GX", False),
     ("Pokémon-EX", False),
+    ("Pokémon V", False),                  # set in heavy italic (typeset.PHRASES), as are the capitals below
+    ("ACE SPEC", False),
+    ("TAG TEAM", False),
+    ("V-UNION", False),
+    ("Prism Star", False),
     ("Pokémon", False),
     ("Basic", False),
     ("Energy", False),
@@ -271,7 +276,21 @@ def _take_cli_start(now=time.monotonic):
         _cli_starts.append(t)
 
 
-def _cli_reply(user, cli, run):
+def ask(system, user, *, max_tokens=600, urlopen=urllib.request.urlopen, api_key=None, run=subprocess.run):
+    """The model's reply text to one user message under system (the API with ANTHROPIC_API_KEY, else the Claude Code
+    CLI, as suggest uses them); SuggestionError when neither works. For other helpers than suggest (japanese.py's
+    translations)."""
+    key = api_key or os.environ.get("ANTHROPIC_API_KEY")
+    if key:
+        return _api_text(user, key, urlopen, system, max_tokens)
+    cli = claude_cli()
+    if not cli:
+        raise SuggestionError("no ANTHROPIC_API_KEY and no Claude Code CLI: install Claude Code (claude) and log in, "
+                              "or start the GUI with the key in the environment")
+    return _cli_reply(user, cli, run, system)
+
+
+def _cli_reply(user, cli, run, system=SYSTEM):
     """The model's reply from a headless Claude Code session. The text comes from whoever opens the site, so the
     session gets no tools and no MCP servers, and --safe-mode keeps the machine's CLAUDE.md, hooks, plugins and
     skills out of it. The prompt goes through stdin, never the command line."""
@@ -279,7 +298,7 @@ def _cli_reply(user, cli, run):
     if not _cli_slots.acquire(timeout=CLI_TIMEOUT):
         raise SuggestionError("suggestions are busy: try again in a moment")
     args = [cli, "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--model", MODEL,
-            "--no-session-persistence", "--output-format", "json", "--system-prompt", SYSTEM]
+            "--no-session-persistence", "--output-format", "json", "--system-prompt", system]
     try:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as cwd:
             done = run(args, input=user, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -303,7 +322,17 @@ def _cli_reply(user, cli, run):
 
 
 def _api_suggest(user, key, urlopen):
-    body = json.dumps({"model": MODEL, "max_tokens": 600, "temperature": 0, "system": SYSTEM,
+    return parse_answer(_api_answer(user, key, urlopen, SYSTEM, 600))
+
+
+def _api_text(user, key, urlopen, system, max_tokens):
+    answer = _api_answer(user, key, urlopen, system, max_tokens)
+    parts = answer.get("content") if isinstance(answer, dict) else None
+    return "".join(p.get("text", "") for p in parts or [] if isinstance(p, dict) and p.get("type") == "text")
+
+
+def _api_answer(user, key, urlopen, system, max_tokens):
+    body = json.dumps({"model": MODEL, "max_tokens": max_tokens, "temperature": 0, "system": system,
                        "messages": [{"role": "user", "content": user}]}).encode()
     req = urllib.request.Request(API_URL, body, {"Content-Type": "application/json", "x-api-key": key,
                                                  "anthropic-version": "2023-06-01"})
@@ -317,7 +346,7 @@ def _api_suggest(user, key, urlopen):
         raise SuggestionError(f"could not reach the Anthropic API: {e}") from e
     except json.JSONDecodeError as e:
         raise SuggestionError("the Anthropic API answered with something other than JSON") from e
-    return parse_answer(answer)
+    return answer
 
 
 def parse_answer(answer):

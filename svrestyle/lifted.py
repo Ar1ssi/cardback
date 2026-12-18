@@ -58,6 +58,12 @@ SEARCH = (14, 40)               # px the print may sit off our layout: across, d
 MATCH = 0.45                    # least correlation of the words with the print
 SYMBOL_BOX = (15, 26, 6)        # px: a symbol lies within this far either side of its gap's centre, above and
                                 # below the baseline; shapes reaching out of it are the words
+# The ex mark in effect text ("Pokémon ex": typeset.EX_MARK), lifted as the energy symbols are, off its own SOURCES:
+# about 45 px wide at the full body size (Wimpod me06-010: ink x 486-531), its foot a little under the baseline.
+EX = "ex"
+EX_GAP_HALF = 28                # px either side of its gap's centre our words start
+EX_BOX = (30, 26, 8)            # as SYMBOL_BOX
+EX_MIN_PX = 60                  # px: smaller shapes there are a comma or full stop after the mark ("Pokémon ex, this")
 
 # Cards the glyphs are lifted from: plain panels, dark print, every figure and suffix many times over (held-out
 # measurement cards excluded).
@@ -132,6 +138,18 @@ SOURCES = {
         "sv03.5-142", "sv03.5-145", "sv03.5-151", "sv04-076", "sv04-135", "sv04-139", "sv04.5-022", "sv05-111",
         "sv05-127", "sv05-133", "sv05-139", "sv06-065", "sv06-076", "sv06-094", "sv06-139"
     ),
+    # "ex" in effect text (Pokémon ex): SV / ME Pokémon printing it, Delta Reign's Wimpod me06-010, me03-054 and
+    # sv04.5-040 held out
+    EX: (
+        "me01-061", "me01-101", "me02-007", "me02-014", "me02-018", "me02-056", "me02-062", "me02-082", "me02.5-073",
+        "me02.5-125", "me03-027", "me04-003", "me06-048", "me06-088", "sv02-097", "sv02-098", "sv02-127", "sv03.5-134",
+        "sv03.5-135", "sv03.5-136", "sv04-134", "sv04-155", "sv04.5-037", "sv05-013", "sv05-061", "sv05-081",
+        "sv05-088", "sv05-108", "sv05-133", "sv06-060", "sv06-077", "sv06-140", "sv06.5-032", "sv06.5-037",
+        "sv06.5-039", "sv07-051", "sv07-058", "sv07-090", "sv08-069", "sv08-106", "sv08-137", "sv08-141", "sv08-147",
+        "sv08-158", "sv08.5-013", "sv08.5-022", "sv08.5-023", "sv08.5-029", "sv08.5-032", "sv08.5-040", "sv08.5-075",
+        "sv08.5-089", "sv09-018", "sv09-121", "sv10-010", "sv10-012", "sv10-078", "sv10-130", "sv10-131",
+        "sv10.5w-049", "sv10.5w-077"
+    ),
 }
 
 
@@ -173,7 +191,7 @@ def coverage(kind, text, base=0.0):
 def symbol(type_name, cx, base, scale=1.0):
     """HxW coverage of a type's energy symbol in effect text, its gap centred on cx in the line on baseline base;
     scale: the body text's size over the full size. None without lifted symbols."""
-    glyphs = load("energy")
+    glyphs = load(EX if type_name == EX else "energy")
     if glyphs is None or type_name not in glyphs.shapes:
         return None
     shape = glyphs.shapes[type_name]
@@ -312,9 +330,10 @@ def row_samples(scan, value, box):
     return [(seq, j, cut(cov, s[4], *s[:4])) for j, s in enumerate(found)]
 
 
-def symbol_samples(card, scan):
+def symbol_samples(card, scan, kind="energy"):
     """[(sequence, index, (shape, top-left from its gap's centre and the line's baseline))] of the energy symbols
-    printed in a card's effect text (card as modern.read_card gives it), where they are found."""
+    (kind "energy") or ex marks (EX) printed in a card's effect text (card as modern.read_card gives it), where they
+    are found."""
     from . import compose, modern                  # they set text with these glyphs
     marks = []
 
@@ -330,14 +349,16 @@ def symbol_samples(card, scan):
     middle = compose.ts.cap_height(compose.BODY_FACE, compose.BODY_SIZE) / 2
     out = []
     for type_name, cx, base, _ in marks:
-        gap = find_gap(text, cov, cx, base - middle)
+        if (type_name == EX) != (kind == EX):
+            continue
+        gap = find_gap(text, cov, cx, base - middle, EX_GAP_HALF if kind == EX else GAP_HALF)
         if gap is None:
             continue
         gx, dy = gap
         gy = base + dy
-        half, above, below = SYMBOL_BOX
+        half, above, below = EX_BOX if kind == EX else SYMBOL_BOX
         x0, y0, x1, y1 = gx - half, gy - above, gx + half, gy + below
-        inside = [s for s in shapes(cov, min_px=4)
+        inside = [s for s in shapes(cov, min_px=EX_MIN_PX if kind == EX else 4)
                   if s[0] > x0 and s[1] > y0 and s[0] + s[2] < x1 and s[1] + s[3] < y1]
         if not inside:
             continue
@@ -349,12 +370,13 @@ def symbol_samples(card, scan):
     return out
 
 
-def find_gap(text, cov, cx, cy):
+def find_gap(text, cov, cx, cy, gap_half=GAP_HALF):
     """The print's (gap centre x, offset down) of a gap our text has at (cx, cy): our words either side of it
-    matched to the print, both needing to land on the same line. None when they do not match."""
+    matched to the print, both needing to land on the same line. None when they do not match. gap_half: px either
+    side of the centre the words start (the gap's own half and a little)."""
     cx, cy = round(cx), round(cy)
     landed = []
-    for xa, xb in ((cx - WORDS, cx - GAP_HALF), (cx + GAP_HALF, cx + WORDS)):
+    for xa, xb in ((cx - gap_half - WORDS + GAP_HALF, cx - gap_half), (cx + gap_half, cx + gap_half + WORDS - GAP_HALF)):
         words = text[cy - LINE_HALF:cy + LINE_HALF, xa:xb].astype(np.float32)
         area = cov[cy - LINE_HALF - SEARCH[1]:cy + LINE_HALF + SEARCH[1], xa - SEARCH[0]:xb + SEARCH[0]]
         if words.std() < 0.05 or area.shape[0] < words.shape[0] or area.shape[1] < words.shape[1]:
@@ -459,10 +481,10 @@ def lift(kind, card_ids):
         card, scan = tcg.card(card_id), tcg.scan(card_id)
         if kind == "hp":
             samples += hp_samples(scan, str(card.get("hp", "")))
-        elif kind == "energy":
+        elif kind in ("energy", EX):
             from . import modern
             try:
-                samples += symbol_samples(modern.read_card(card_id), scan)
+                samples += symbol_samples(modern.read_card(card_id), scan, kind)
             except SystemExit:                     # not a card the editor sets text on
                 continue
         elif kind in ROW_BOXES:
@@ -486,8 +508,8 @@ def _files(kind):
 
 @functools.lru_cache(maxsize=None)
 def load(kind):
-    """The glyphs of 'hp', 'damage', 'weakness', 'resistance' or 'energy', lifted once and cached; None if none
-    could be."""
+    """The glyphs of 'hp', 'damage', 'weakness', 'resistance', 'energy' or 'ex' (EX), lifted once and cached; None if
+    none could be."""
     shapes_file, model_file = _files(kind)
     if not model_file.exists():
         glyphs = lift(kind, SOURCES[kind])

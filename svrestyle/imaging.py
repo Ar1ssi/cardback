@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import layers
+from . import cache, layers
 
 
 def hsv(rgb):
@@ -93,5 +93,16 @@ def save_rgba(arr, path):
     Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(path)
 
 
+_loaded = cache.Recent(96 << 20)          # the last pictures read, as their bytes: by path, time of change and size
+
+
 def load_rgba(path):
-    return np.asarray(Image.open(path).convert("RGBA")).astype(np.float32)
+    """The picture file as HxWx4 float32 (a new array each time). The files read are cached scans, built assets and
+    cleaned art, read again by every render of their card: the last few are kept decoded."""
+    key = cache.file_key(path)
+    held = _loaded.get(key) if key else None
+    if held is None:
+        held = np.asarray(Image.open(path).convert("RGBA"))
+        if cache.settled(key):
+            _loaded.put(key, held, held.nbytes)
+    return held.astype(np.float32)

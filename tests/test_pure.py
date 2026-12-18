@@ -41,8 +41,48 @@ class TcgLiveId(unittest.TestCase):
     def test_promos_and_subsets(self):
         self.assertEqual(tcg.tcglive_id("swshp-SWSH055"), "swshbsp_55")
         self.assertEqual(tcg.tcglive_id("sma-SV33"), "sm11-5_102")
+        self.assertEqual(tcg.tcglive_id("swsh4.5sv-SV001"), "swsh4-5_74")      # Rowlet; SV122 is swsh4-5_195
+        self.assertEqual(tcg.tcglive_id("swsh4.5sv-SV122"), "swsh4-5_195")
+        self.assertEqual(tcg.pokemontcg_id("swsh4.5sv-SV001"), "swsh45sv/SV001")
+        self.assertEqual(tcg.pokemontcg_id("sm3.5-1"), "sm35/1")
+        self.assertEqual(tcg.pokemontcg_id("swsh4.5-1"), "swsh45/1")
+        self.assertEqual(tcg.pokemontcg_id("sv03.5-065"), "sv3pt5/65")
+        self.assertEqual(tcg._ptcgio_thumb("swsh4.5sv-SV001"), "https://images.pokemontcg.io/swsh45sv/SV001.png")
         self.assertEqual(tcg.tcglive_id("sv10.5b-086"), "zsv10-5_86")      # bundles zsv10-5_en_086
         self.assertEqual(tcg.tcglive_id("sv10.5w-172"), "rsv10-5_172")
+
+    def test_30th_celebration(self):
+        self.assertEqual(tcg.tcglive_id("30th-053"), "me5-5_53")
+        self.assertEqual(tcg.tcglive_id("30th-158"), "me5-5_158")
+        # the RGB Rare Mew are me5-5m; the Classic Collection is me5-5c, numbered in another order
+        self.assertEqual([tcg.tcglive_id(f"30th-{c}") for c in "RGB"], ["me5-5m_1", "me5-5m_2", "me5-5m_3"])
+        self.assertEqual(tcg.tcglive_id("30th-c-001"), "me5-5c_2")       # Charizard
+        self.assertEqual(tcg.tcglive_id("30th-c-1"), "me5-5c_2")
+        self.assertEqual(tcg.tcglive_id("30th-c-014"), "me5-5c_1")       # Pikachu
+        self.assertEqual(tcg.tcglive_id("30th-c-030"), "me5-5c_30")      # Magikarp
+        self.assertEqual(sorted(tcg.CLASSIC_30TH), list(range(1, 31)))
+
+    def test_stale_web_scan_is_replaced_by_the_extracts_front(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            dest = Path(d, "30th-064.png")
+            Image.new("RGBA", (600, 825)).save(dest)          # TCGdex's stand-in, cached before the id mapped
+
+            def live(card_id, path):
+                Image.new("RGBA", (733, 1024)).save(path)
+                return True
+            with mock.patch.object(tcg, "TCGLIVE", d), mock.patch.object(tcg.cache, "path", return_value=dest), \
+                    mock.patch.object(tcg, "_in_extract", return_value=True), \
+                    mock.patch.object(tcg, "_tcglive_scan", side_effect=live), self.assertWarns(UserWarning):
+                self.assertEqual(tcg.printed("30th-064").shape, (1024, 733, 4))
+            # a stand-in for a card the extract lacks (Base Set) stays
+            Image.new("RGBA", (600, 825)).save(dest)
+            with mock.patch.object(tcg, "TCGLIVE", d), mock.patch.object(tcg.cache, "path", return_value=dest), \
+                    mock.patch.object(tcg, "_in_extract", return_value=False):
+                tcg.printed("base1-4")
+            with Image.open(dest) as img:
+                self.assertEqual(img.size, (600, 825))
 
     def test_radiant_collection_has_no_id(self):
         # bw11-RC20 is Elesa, bw11-20 a Vulpix: no TCG Live id rather than the wrong card's

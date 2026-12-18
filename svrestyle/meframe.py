@@ -13,7 +13,7 @@ import warnings
 import cv2
 import numpy as np
 
-from . import cache, inpaint, tcg
+from . import cache, hybrid, inpaint, tcg
 from .imaging import dilate, disc_sprite, drop_small, fill_holes, hsv, load_rgba, save_rgba
 
 W, H = 733, 1024
@@ -86,6 +86,10 @@ COST_ICONS = {
     "Fighting": ("me01-068", 70.79, 728.14, 18.70), "Darkness": ("me01-089", 70.90, 673.98, 18.19),
     "Metal": ("me01-096", 70.92, 674.00, 18.44),
 }
+# An attack costing nothing prints an empty grey disc in the first cost slot (me01-071 Tyrogue, me02.5-016 Budew; SV
+# the same: sv03-080 Cleffa, sv06-099 Hisuian Growlithe), the cost icons' size; Tyrogue's, its centre and rim fitted.
+FREE = "Free"
+COST_ICONS[FREE] = ("me01-071", 70.91, 653.64, 18.50)
 ICON_TRIM = 0.2          # px trimmed off the rim, which is blended with the card behind it
 NAME_RIGHT_LIMIT = 520                    # names stay left of the bar's two-tone wave / Stage swoosh
 # Stage pieces: the tab, the bar swoosh, and the portrait ring + "Evolves from" strip (Kadabra/Alakazam).
@@ -412,11 +416,14 @@ def stage_sprite(stage):
 @functools.lru_cache(maxsize=None)
 def icon(type_name, kind="cost"):
     """(sprite, radius): the Mega Evolution energy icon of a type ('cost' or 'name' style; see imaging.disc_sprite)
-    and its radius as measured on the scan, to scale from."""
-    if type_name not in TYPES:
+    and its radius as measured on the scan, to scale from. A hybrid cost ("Fire|Water", hybrid.py): the two icons on
+    one disc, cut along its 45° line."""
+    if hybrid.is_hybrid(type_name):
+        return hybrid.icon(icon, type_name, kind)
+    if type_name not in TYPES and type_name != FREE:
         raise ValueError(f"no Mega Evolution energy icon for type {type_name!r}")
     base = DERIVED.get(type_name, type_name)
-    if kind == "cost" and base in COST_ICONS:
+    if base == FREE or kind == "cost" and base in COST_ICONS:
         card_id, cx, cy, r = COST_ICONS[base]
     else:
         card_id, (cx, cy, r) = TYPES[base], ICON

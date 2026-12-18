@@ -5,9 +5,10 @@ text: a type change's costs, "Follow the type") or an attack's damage keeps the 
 (modern.py) takes it all off and LaMa rebuilds what was under it: on a panel that is fine, on full art (Ultra Rare,
 Special Illustration Rare) it wipes the art under the words. So instead:
 - Cost icons: each printed icon of a type that changes is found in the cost column (its Mega Evolution sprite,
-  meframe.icon, matched in grey) and covered with the new type's at the same place and size (compose.energy: the
-  sprites share size and rim). The printed icon's rim reaches a little past the sprite's (about half a pixel): the
-  old icon is filled from round it first, or its colour rings the new one.
+  meframe.icon, or a styled print's own: compose.icon, bwr.py; matched in grey) and covered with the new type's at
+  the same place and size (compose.energy: the sprites share size and rim). The printed icon's rim reaches a little
+  past the sprite's (about half a pixel): the old icon is filled from round it first, or its colour rings the new
+  one.
 - Energy in effect text: each printed symbol of a type that changes is found by matching our symbol's shape
   (compose.energy_symbol, at the print's text size) against the print's ink in a line of words (white print outlined
   over art: the fill's colour inside its keyline). It is filled from round it and the new type's symbol set in its
@@ -24,7 +25,7 @@ import re
 import cv2
 import numpy as np
 
-from . import compose, inpaint, layers, lifted, mecompose, meframe, typeset
+from . import compose, inpaint, layers, lifted, mecompose, typeset
 from .imaging import dilate, fill_holes, luminance
 
 W, H = 733, 1024
@@ -114,7 +115,7 @@ def cost_icons(rgb, card, kind, count):
     from . import modern
     x0, x1 = COST_X
     _, y0, _, y1 = modern.MOVES_ZONE[card["family"]]
-    (crop, alpha, scx, scy, (ox, oy)), r = meframe.icon(kind, "cost")
+    (crop, alpha, scx, scy, (ox, oy)), r = compose.icon(kind, "cost")       # a styled print's own (bwr.py)
     scale = cost_r(card) / r
     if abs(scale - 1) >= 0.03:                     # Dragon's is its name-bar icon, larger
         size = (round(crop.shape[1] * scale), round(crop.shape[0] * scale))
@@ -232,20 +233,22 @@ def find_damages(cov, box, damages):
     return None if best is None else best[1]
 
 
-def _block_ink(rgba, card):
-    """The block's ink, (fill, keyline or None), and the print's ink coverage in its zone."""
+def _block_ink(rgba, card, ink=None):
+    """The block's ink, (fill, keyline or None) (ink: as the caller knows it, else read off the print), and the
+    print's ink coverage in its zone."""
     from . import modern
     zone = modern.MOVES_ZONE[card["family"]]
-    ink = modern.print_ink(rgba, zone, modern.old_text(rgba, card))
+    if ink is None:
+        ink = modern.print_ink(rgba, zone, modern.old_text(rgba, card))
     fill, edge = ink if ink else (modern._block_colour(rgba, card), None)
     cov = outlined(rgba, zone, fill, edge[0]) if edge else ink_cover(rgba, zone, fill)
     return fill, edge, cov
 
 
-def find(rgba, original, card):
+def find(rgba, original, card, ink=None):
     """Where the print has what the edit changes, when it can be made there (changes): {"icons": [(old, new, cx,
     cy)], "symbols": [(old, new, gx, baseline, size)], "damage": [(old, new, dx, dy)]}; None when the edit changes
-    more, or not all of it is found."""
+    more, or not all of it is found. ink: the block's (fill, keyline) when the caller knows it (bwr.py)."""
     from . import edit, modern
     change = changes(original, card)
     if change is None:
@@ -258,7 +261,7 @@ def find(rgba, original, card):
             return None
         plan["icons"] += [(old, new, cx, cy) for cx, cy in found]
     zone = modern.MOVES_ZONE[original["family"]]
-    cov = _block_ink(rgba, original)[2] if change["text"] or change["damage"] else None
+    cov = _block_ink(rgba, original, ink)[2] if change["text"] or change["damage"] else None
     texts = [b.get("effect") or "" for b in original["abilities"] + original["attacks"]]
     for old, new in change["text"].items():
         count = sum(t.count(f"{{{edit.LETTER[old]}}}") for t in texts)
@@ -284,12 +287,14 @@ def _shifted(cover, dx, dy):
     return cv2.warpAffine(cover, np.float32([[1, 0, dx], [0, 1, dy]]), (W, H), flags=cv2.INTER_LINEAR)
 
 
-def apply(rgba, plan, card):
+def apply(rgba, plan, card, ink=None, fill=None):
     """The print with plan's icons, symbols and damages on their new values (card: the card as printed, for its
-    layout). What is taken off and set again in the block's ink is recorded under the layers kinds OFF and ON."""
+    layout). What is taken off and set again in the block's ink is recorded under the layers kinds OFF and ON.
+    ink: the block's (fill, keyline) when the caller knows it; fill(rgba, hole) -> RGB: what is under print taken
+    off, when the caller has it (bwr.py: the print without its print), else rebuilt here."""
     out = rgba.copy()
     if plan["symbols"] or plan["damage"]:
-        fill, edge, _ = _block_ink(rgba, card)
+        colour, edge, _ = _block_ink(rgba, card, ink)
         grow = SYMBOL_GROW + (int(np.ceil(edge[1])) if edge else 0)
         symbols, damages = np.zeros((H, W), np.float32), np.zeros((H, W), np.float32)
         for old, _, gx, gy, size in plan["symbols"]:
@@ -297,23 +302,25 @@ def apply(rgba, plan, card):
         for old, _, dx, dy in plan["damage"]:
             np.maximum(damages, _shifted(compose.damage_figures(old, DAMAGE_BASE), dx, dy), out=damages)
         if symbols.any():
-            out[..., :3] = _filled(out, dilate(symbols > 0.05, grow))
+            hole = dilate(symbols > 0.05, grow)
+            out[..., :3] = fill(out, hole)[..., :3] if fill else _filled(out, hole)
         if damages.any():                           # the new figures need not cover the old: LaMa, not a smear
-            out = _lama(out, dilate(damages > 0.05, grow))
+            hole = dilate(damages > 0.05, grow)
+            out = np.dstack([fill(out, hole)[..., :3], out[..., 3]]) if fill else _lama(out, hole)
         with layers.kind(OFF):
             layers.record(np.maximum(symbols, damages))
         new = [compose.energy_symbol(t, gx, gy, size) for _, t, gx, gy, size in plan["symbols"]]
         new += [_shifted(compose.damage_figures(t, DAMAGE_BASE), dx, dy) for _, t, dx, dy in plan["damage"]]
         for cov in new:
             with layers.kind("swap_ink"):
-                typeset.stamp(out, cov, fill, edge)
+                typeset.stamp(out, cov, colour, edge)
             with layers.kind(ON):
                 layers.record(cov)
     r = cost_r(card)
     yy, xx = np.mgrid[:H, :W]
     for old, new, cx, cy in plan["icons"]:
         hole = np.hypot(xx - cx, yy - cy) <= r + ICON_CLEAR
-        out[..., :3] = _filled(out, hole)
+        out[..., :3] = fill(out, hole)[..., :3] if fill else _filled(out, hole)
         with layers.kind(ICON):
             compose.energy(new, cx, cy, r, out)
     return out

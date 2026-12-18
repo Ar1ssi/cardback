@@ -72,7 +72,8 @@ class Apply(unittest.TestCase):
                 edit.apply(card(), edits)
 
     def test_card_ids(self):
-        for ok in ("swsh6-99", "sv03.5-065", "sma-SV33", "swshp-SWSH055", "swsh12.5-065", "sm10-19"):
+        for ok in ("swsh6-99", "sv03.5-065", "sma-SV33", "swsh4.5sv-SV001", "swshp-SWSH055", "swsh12.5-065", "sm10-19",
+                   "30th-053", "30th-B", "30th-c-001"):
             self.assertTrue(edit.valid_card_id(ok), ok)
         for bad in ("../etc", "swsh6/99", "", None, "a-b-c", "x" * 40):
             self.assertFalse(edit.valid_card_id(bad), bad)

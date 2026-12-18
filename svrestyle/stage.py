@@ -7,7 +7,8 @@ of those prints the same picture of the pre-evolution on the same light disc, so
 card TCGdex lists as evolving from that Pokemon. A card id can be named instead: an SV / ME Stage card gives its
 portrait, any other card the middle of its art window.
 
-Besides Basic, Stage 1 and Stage 2 there is a custom stage, Mega (MEGA): the Stage 1 pieces with the tab reading MEGA.
+Besides Basic, Stage 1 and Stage 2 there are two custom stages, Mega (MEGA) and Tera (TERA): the Stage 1 pieces with
+the tab reading MEGA or TERA.
 
 When no SV / ME card evolves from the Pokemon (nothing does from a Stage 2: Mega Charizard ex made to evolve from
 Charizard), the portrait is the Pokemon's Pokemon HOME render (PokeAPI): the prints' portraits are those renders, in
@@ -26,7 +27,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from . import cache, frame, layers, meframe, tcg
+from . import cache, forms, frame, layers, meframe, tcg
 from . import typeset as ts
 from .imaging import dilate, fill_holes, hsv, load_rgba, luminance, save_rgba
 
@@ -58,6 +59,22 @@ TAB = meframe.STAGE_TAB
 SWOOSH = (470, 0, 600, 94)
 STRIP = (128, 86, 520, 126)
 RING_UNDER_TAB = 62               # y: the ring's top runs under the tab from here; rows above stay the card's tab
+# The ring is an annulus round the portrait disc: its pixels end ~72 px from the disc's centre. The sprite's cut-out
+# also carries strays of the Mega Evolution border beyond it (a faint rectangle along the top edge, a bar left of the
+# ring, 76-100 px out), invisible on that border but read as "a grey rectangle over the corner" and "a strip of bar
+# past the card's left edge" on a Scarlet & Violet ex frame (blind card judges, 2026-11-06).
+RING_OUT = 75
+# Scarlet & Violet prints' ring is not the Mega Evolution sprite's: its outer rim is darker and it ends at r 62-63
+# (radial profile measured on six SV Stage 1 / 2 regular ex prints: within 4 levels of each other to r 62, art and
+# border beyond). An SV ex card gets the ring lifted off those prints: their per-pixel median over the annulus, which
+# leaves out the art behind (it differs card to card) and the cut-out's stair-stepped fringe judges saw
+# (2026-11-06: "stair-stepped compositing fringe", "doubled, smudged silver edges").
+SV_RING_SOURCES = ("sv03-066", "sv04.5-054", "sv08.5-064", "sv02-086", "sv06-106", "sv07-028", "sv04-038",
+                   "sv08-086")
+SV_RING_R = (45.0, 62.5, 1.5)     # inner, outer radius, outer soft edge (px)
+SV_RING_AGREE = (5.0, 10.0)     # median absolute spread across the prints (levels): frame below, art above
+SV_RING_ART_SIDE = (-20.0, 110.0)  # degrees (0 right, 90 down): where art meets the ring; agreement decides there
+SV_RING_VERSION = 4
 SPECK = 40                        # px: smaller bits of a sprite are strays of its cut-out (one left of the ring)
 REGULAR = ("tab", "ring", "strip", "disc", "swoosh")
 EX = ("tab", "ring", "strip", "disc")
@@ -66,6 +83,8 @@ TAB_LETTERS = 0.5                 # HSV value under which a lozenge pixel is let
 LETTER_GROW = 2                   # px around the letters: their light rim
 
 MEGA = 3                          # the custom Mega stage
+TERA = 4                          # the custom Tera stage
+TAB_WORDS = {MEGA: "MEGA", TERA: "TERA"}   # custom stages: the word their tab reads
 # No print has a MEGA tab. Verdana Bold, widened and slanted forward, matches the STAGE lettering best of 25 bold
 # faces (Tahoma Bold next; squared G, pointed A): fitted letter by letter on the S, T, A, G and E of the me1 STAGE 1
 # and STAGE 2 tabs. Set like them: dark fill, white rim, thin dark edge, the word centred where all three tabs
@@ -88,22 +107,29 @@ MEGA_INK = {"fill": (70, 70, 74), "rim": (255, 252, 255), "edge": (110, 110, 114
 MEGA_VERSION = 6                                         # bump when the MEGA tab sprite changes (cached)
 WORD_SS = 8                                              # supersampling for the tab lettering
 
-# The "Evolves from" line is not Gill Sans but a Frutiger-style italic ('f' without a descender): Segoe UI Bold
-# Italic matches it glyph for glyph once narrowed and tightened (fitted on Kadabra and Alakazam of sv3.5 and me1,
-# Alakazam ex, Mega Venusaur ex, Mega Clefable ex). Without Segoe UI, Gill Sans Bold Italic as first measured.
-EVOLVES_FONT = "segoeuiz.ttf"
-EVOLVES_FIT = dict(size=19.6, xscale=0.9, tracking=-0.6, base=112)
+# The "Evolves from" line is not Gill Sans but a Frutiger-style italic ('f' without a descender), its strokes 2 px
+# wide: Segoe UI Semibold Italic, widened and tightened, matches it (fitted on the TCG Live prints of Kadabra and
+# Alakazam ex of sv3.5, Kadabra me1, Breloom and Yanma ex sv10, Steven's Metang and Metagross ex, Cynthia's Garchomp
+# ex, Team Rocket's Spidops me2.5: 15% closer than Segoe UI Bold Italic, whose 3 px strokes read bolder than the
+# print). Without it, Segoe UI Bold Italic as first fitted; without Segoe UI, Gill Sans Bold Italic as first measured.
+EVOLVES_FACES = (("seguisbi.ttf", dict(size=16.5, xscale=1.085, tracking=-0.3, base=110.75)),
+                 ("segoeuiz.ttf", dict(size=19.6, xscale=0.9, tracking=-0.6, base=112)))
 EVOLVES_FALLBACK = dict(face=ts.BOLD_ITALIC, size=17.5, xscale=1.0, tracking=0.0, base=111)
 EVOLVES_X, EVOLVES_RIGHT = 143, 490
 STRIP_PAD = 8                     # px the "Evolves from" line keeps from the strip's end
 # Mega Evolution ex cards (me1 Mega Venusaur, me3 Mega Clefable) end the strip under the "Mega-Evolved form of"
 # badge, which starts here.
 MEGA_STRIP_END = 408
-# The strip itself on a card: the rows about the Stage sprite's (STRIP_PLAY px either way: Mega Evolution prints it on
-# rows 95-115, Scarlet & Violet a row lower and a row taller) whose pixels are silver (RGB spread under STRIP_SILVER;
-# its letters too) for at least STRIP_SILVER_SHARE of the way to MEGA_STRIP_END. The name bar above and the art below
-# are coloured; a grey stretch of art is not silver all along.
-STRIP_PLAY, STRIP_SILVER, STRIP_SILVER_SHARE = 3, 24, 0.9
+# Another ex card's strip is lit as far as its slanted end (x 390-416): the prints squeeze a long line to end by here
+# (Team Rocket's Nidoking ex sv10-119, Crobat ex sv10-122, Persian ex sv10-150: 395-396).
+EX_EVOLVES_RIGHT = 396
+# The strip itself on a card: the rows about the Stage sprite strip's (STRIP_PLAY px either way: Mega Evolution prints
+# it on rows 95-115, Scarlet & Violet a row lower and a row taller) whose pixels are silver (RGB spread under
+# STRIP_SILVER; its letters too) for at least STRIP_SILVER_SHARE of the way to MEGA_STRIP_END. The name bar above and
+# the art below are coloured; a grey stretch of art is not silver all along. A row past the sprite strip's is the
+# strip's only where it runs flat along it as the strip's rows do (STRIP_FLAT: within [0] levels of the row's median
+# for [1] of the way): a Metal card's name bar (sv10-145) and grey art below it (sv10-144) are silver but grained.
+STRIP_PLAY, STRIP_SILVER, STRIP_SILVER_SHARE, STRIP_FLAT = 3, 24, 0.9, (6, 0.6)
 
 
 # ---------------------------------------------------------------- pieces
@@ -119,19 +145,27 @@ def _boxes():
     disc = np.hypot(xx - cx, yy - cy) < r
     swoosh = box(SWOOSH)
     strip = box(STRIP) & ~swoosh & ~disc
-    tab = dilate(letters(basic_tab()) | letters(meframe.stage_sprite(1)) | letters(meframe.stage_sprite(2))
-                 | letters(mega_tab()), LETTER_GROW)
-    return {"tab": tab, "swoosh": swoosh, "strip": strip, "disc": disc, "ring": ~(box((TAB[0], TAB[1], TAB[2], RING_UNDER_TAB)) | swoosh | strip | disc)}
+    tab = letters(basic_tab()) | letters(meframe.stage_sprite(1)) | letters(meframe.stage_sprite(2))
+    for word in TAB_WORDS.values():
+        tab |= letters(word_tab(word))
+    tab = dilate(tab, LETTER_GROW)
+    annulus = np.hypot(xx - cx, yy - cy) < RING_OUT
+    return {"tab": tab, "swoosh": swoosh, "strip": strip, "disc": disc,
+            "ring": annulus & ~(box((TAB[0], TAB[1], TAB[2], RING_UNDER_TAB)) | swoosh | strip | disc)}
 
 
 def strip_shape(image):
     """bool HxW: the "Evolves from" strip itself, in the strip box (its own rows on this card: not the name bar above
     it or the art below)."""
     x0, y0, x1, y1 = STRIP
-    rows = y0 + np.flatnonzero((meframe.stage_sprite(1)[y0:y1, x0:MEGA_STRIP_END, 3] > 128).any(axis=1))
+    # the sprite strip's rows: those it runs along (the ring's rim reaches into the box above and below them)
+    rows = y0 + np.flatnonzero((meframe.stage_sprite(1)[y0:y1, x0:MEGA_STRIP_END, 3] > 128).mean(axis=1) > 0.5)
     lo, hi = rows.min() - STRIP_PLAY, rows.max() + 1 + STRIP_PLAY
-    rgb = image[lo:hi, x0:MEGA_STRIP_END, :3]
+    rgb = image[lo:hi, x0:MEGA_STRIP_END, :3].astype(np.float32)
     silver = (rgb.max(axis=-1) - rgb.min(axis=-1) < STRIP_SILVER).mean(axis=1) >= STRIP_SILVER_SHARE
+    flat = ((np.abs(rgb - np.median(rgb, axis=1, keepdims=True)).max(axis=-1) <= STRIP_FLAT[0]).mean(axis=1)
+            >= STRIP_FLAT[1])
+    silver &= flat | ((np.arange(lo, hi) >= rows.min()) & (np.arange(lo, hi) <= rows.max()))
     out = np.zeros(image.shape[:2], bool)
     middle = (rows.min() + rows.max()) // 2 - lo
     if not silver[middle]:
@@ -187,8 +221,12 @@ def basic_tab():
 
 
 def sprite_of(stage):
-    """RGBA 733x1024: the Stage pieces of stage 1, 2 or MEGA."""
-    return mega_tab() if stage == MEGA else meframe.stage_sprite(stage)
+    """RGBA 733x1024: the Stage pieces of stage 1, 2, MEGA or TERA."""
+    if stage == MEGA:
+        return mega_tab()
+    if stage == TERA:
+        return tera_tab()
+    return meframe.stage_sprite(stage)
 
 
 def _font_file(name):
@@ -252,10 +290,27 @@ def _lozenge():
     return cv2.erode(inside.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
 
 
+_letterings = cache.Recent(4 << 20)       # _lettering's last answers, by the image's tab
+
+
 def _lettering(image):
     """bool HxW: the tab lettering image prints, with its rim and edge: BASIC, STAGE 1 or STAGE 2 as the me1 tabs
     set them, up to LETTER_SHIFT px off, whichever has its fill darkest against its rim there. A sprite's see-through
-    px in the tab count too (Kadabra's cut-out 1)."""
+    px in the tab count too (Kadabra's cut-out 1).
+    Only the image's pixels in the tab's lozenge count, and a card set again after an edit shows the same tab (asked
+    for twice at each render, four times on a dual-type card): the last answers are kept by those pixels."""
+    ys, xs = np.nonzero(_lozenge())
+    if not ys.size:
+        return _find_lettering(image)
+    key = cache.digest(image[ys.min():ys.max() + 1, xs.min():xs.max() + 1], LETTER_SHIFT, LETTER_GROW, LETTER_COVER)
+    held = _letterings.get(key)
+    if held is None:
+        held = _find_lettering(image)
+        _letterings.put(key, held, held.nbytes)
+    return held.copy()
+
+
+def _find_lettering(image):
     _, _, val = hsv(image[..., :3])
     inner = _lozenge()
     best, found = -np.inf, None
@@ -327,10 +382,6 @@ def _mega_font():
     return path
 
 
-def _mega_word():
-    return _tab_word("MEGA")
-
-
 @functools.lru_cache(maxsize=4)
 def _tab_word(text):
     """[(coverage HxW, RGB)]: text lettered as the tabs letter theirs, its edge, rim and fill in the order they are
@@ -348,17 +399,27 @@ def _tab_word(text):
     return out
 
 
-def mega_letters(image):
-    """RGB 733x1024: image's tab with its lettering taken off and MEGA set on it."""
+def mega_letters(image, word="MEGA"):
+    """RGB 733x1024: image's tab with its lettering taken off and word (MEGA, TERA) set on it."""
     out = blank_tab(image)
-    for a, ink in _mega_word():
+    for a, ink in _tab_word(word):
         out = out * (1 - a[..., None]) + ink * a[..., None]
     return out
 
 
 def mega_tab():
     """RGBA 733x1024: the Stage 1 pieces with the tab reading MEGA (cached)."""
-    out = cache.path("assets", f"me-v{meframe.ASSET_VERSION}", f"mega-tab-v{MEGA_VERSION}.png")
+    return word_tab("MEGA")
+
+
+def tera_tab():
+    """RGBA 733x1024: the Stage 1 pieces with the tab reading TERA (cached)."""
+    return word_tab("TERA")
+
+
+def word_tab(word):
+    """RGBA 733x1024: the Stage 1 pieces with the tab reading word, lettered as MEGA is (cached)."""
+    out = cache.path("assets", f"me-v{meframe.ASSET_VERSION}", f"{word.lower()}-tab-v{MEGA_VERSION}.png")
     if out.exists():
         return load_rgba(out)
     sprite = meframe.stage_sprite(1).copy()
@@ -366,7 +427,7 @@ def mega_tab():
     # inside the letter box only, where the notch between the tab and the ring is open to the box's edge
     lozenge = fill_holes((sprite[..., 3] > 128) & _letter_box()) & _letter_box()
     sprite[lozenge, 3] = 255
-    sprite[..., :3] = np.where(lozenge[..., None], mega_letters(sprite), sprite[..., :3])
+    sprite[..., :3] = np.where(lozenge[..., None], mega_letters(sprite, word), sprite[..., :3])
     save_rgba(sprite, out)
     return sprite
 
@@ -377,13 +438,13 @@ def shows_tab(canvas):
     return float(((sat < TAB_SILVER[0]) & (val > TAB_SILVER[1]))[_lozenge()].mean()) > TAB_SHOWN
 
 
-def set_mega(canvas):
-    """The canvas's own tab made MEGA: it keeps its shading (a scan's print, softness and all), its own letters
-    (wherever this scan has them) are taken off and MEGA set. The MEGA sprite's tab is only for a canvas without
-    one; Kadabra's cut-out 1 leaves that sprite's right end rebuilt. Recorded as paste records a pasted tab."""
+def set_mega(canvas, word="MEGA"):
+    """The canvas's own tab made MEGA (or TERA): it keeps its shading (a scan's print, softness and all), its own
+    letters (wherever this scan has them) are taken off and the word set. The word's sprite tab is only for a canvas
+    without one; Kadabra's cut-out 1 leaves that sprite's right end rebuilt. Recorded as paste records a pasted tab."""
     old = _lettering(canvas)
-    canvas[..., :3] = mega_letters(canvas)
-    new = _mega_word()[0][0]
+    canvas[..., :3] = mega_letters(canvas, word)
+    new = _tab_word(word)[0][0]
     with layers.kind("stage_tab"):
         layers.record(np.maximum(old.astype(np.float32), new))
     with layers.kind("stage_text"):
@@ -498,17 +559,38 @@ def find_xy_mega(name):
 ARTWORKS = {"official-artwork": "artwork", "home": "home"}     # PokeAPI's artworks used: their cached files' prefix
 
 
-def _artwork(name, kind):
-    """RGBA float32 of the Pokemon's PokeAPI artwork of kind (ARTWORKS), its canvas whole; None if PokeAPI has no such
-    Pokemon or artwork, or the artwork is empty."""
+def _slug(name):
+    """PokeAPI's name for the Pokemon called name (Alolan Vulpix -> vulpix-alola)."""
     from . import mecompose                      # mecompose imports this module
     words = name.strip().split(" ", 1)
     region = mecompose.REGIONAL.get(words[0]) if len(words) == 2 else None
     species = _base_name(words[1] if region else name)
     slug = re.sub(r"[^a-z0-9-]+", "", species.replace("♀", "-f").replace("♂", "-m").replace(" ", "-"))
-    slug = f"{slug}-{region}" if region else slug
+    return f"{slug}-{region}" if region else slug
+
+
+def _pokemon(slug):
+    """PokeAPI's Pokemon record called slug; else, when slug names a species whose default form is called otherwise
+    (zygarde: zygarde-50), that form's."""
+    from . import mecompose                      # mecompose imports this module
     try:
-        mon = cache.fetch_json(f"{mecompose.POKEAPI}/pokemon/{slug}", cache.path("pokeapi", f"pokemon-{slug}.json"))
+        return cache.fetch_json(f"{mecompose.POKEAPI}/pokemon/{slug}", cache.path("pokeapi", f"pokemon-{slug}.json"))
+    except cache.DownloadError:
+        sp = cache.fetch_json(f"{mecompose.POKEAPI}/pokemon-species/{slug}",
+                              cache.path("pokeapi", f"species-{slug}.json"))
+        default = next((v["pokemon"]["name"] for v in sp.get("varieties", []) if v.get("is_default")), None)
+        if not default or default == slug:
+            raise
+        return cache.fetch_json(f"{mecompose.POKEAPI}/pokemon/{default}",
+                                cache.path("pokeapi", f"pokemon-{default}.json"))
+
+
+def _artwork(name, kind, slug=None):
+    """RGBA float32 of the Pokemon's PokeAPI artwork of kind (ARTWORKS), its canvas whole; None if PokeAPI has no such
+    Pokemon or artwork, or the artwork is empty. slug: PokeAPI's name of the form wanted (forms.Form.slug)."""
+    slug = slug or _slug(name)
+    try:
+        mon = _pokemon(slug)
         url = (((mon.get("sprites") or {}).get("other") or {}).get(kind) or {}).get("front_default")
         if not url:
             return None
@@ -527,10 +609,10 @@ def _figure(art, scale, up=1):
     return cv2.resize(art, (size[0] * up, size[1] * up), interpolation=cv2.INTER_AREA), size
 
 
-def pokeapi_sprite(name):
+def pokeapi_sprite(name, slug=None):
     """(rgb, alpha) of the Pokemon's official artwork (PokeAPI), fitted inside the disc, or None if PokeAPI has no
     such Pokemon."""
-    art = _artwork(name, "official-artwork")
+    art = _artwork(name, "official-artwork", slug)
     if art is None:
         return None
     ys, xs = np.nonzero(art[..., 3] > 8)
@@ -539,10 +621,10 @@ def pokeapi_sprite(name):
     return art[..., :3], art[..., 3] / 255
 
 
-def home_sprite(name):
+def home_sprite(name, slug=None):
     """(rgb, alpha) of the Pokemon's Pokemon HOME render (PokeAPI) set as the prints set their portraits (HOME_CANVAS,
     inked), or None if PokeAPI has no such Pokemon or render."""
-    art = _artwork(name, "home")
+    art = _artwork(name, "home", slug)
     if art is None:
         return None
     big, size = _figure(art, 2 * meframe.PORTRAIT_DISC[2] * HOME_CANVAS / art.shape[1], INK_UP)
@@ -584,10 +666,10 @@ def _first(ids, sprite):
     return None, None
 
 
-def find(name):
+def find(name, art_fallback=True):
     """(rgb, alpha) of the Pokemon called name, or None (with a warning): the SV / ME portrait of a card evolving from
     it, else its HOME render, else its XY Mega portrait, else its official artwork (PokeAPI), else the middle of one
-    of its cards' art."""
+    of its cards' art (art_fallback=False: None, no warning, for a caller with a portrait of its own)."""
     try:
         sources = [lambda: _first(rank(_search("evolveFrom", name), PORTRAIT_ERAS), disc_sprite)[1],
                    lambda: home_sprite(name), lambda: find_xy_mega(name), lambda: pokeapi_sprite(name)]
@@ -595,6 +677,8 @@ def find(name):
             pic = source()
             if pic is not None:
                 return pic
+        if not art_fallback:
+            return None
         used, pic = _first(rank(_search("name", name), ART_ERAS), art_sprite)
     except cache.DownloadError as e:
         warnings.warn(f"portrait of {name}: TCGdex not reachable ({e})")
@@ -604,6 +688,31 @@ def find(name):
         return None
     warnings.warn(f"no card portrait or artwork of {name} found: the portrait is the middle of {used}'s art")
     return pic
+
+
+def find_form(name, form):
+    """(rgb, alpha) of one form (forms.Form) of the Pokemon called name: its HOME render, else its official artwork;
+    else whatever find(name) gives (with a warning)."""
+    try:
+        for source in (home_sprite, pokeapi_sprite):
+            pic = source(name, form.slug)
+            if pic is not None:
+                return pic
+    except cache.DownloadError as e:
+        warnings.warn(f"portrait of {name} {form.label}: PokeAPI not reachable ({e})")
+    else:
+        warnings.warn(f"no artwork of {name} {form.label} ({form.slug}) on PokeAPI: the portrait is found by name")
+    return find(name)
+
+
+def _entry(card):
+    """The card's Pokedex entry: its flavour text, or (records without one) its TCGdex description."""
+    if "flavor" in card:
+        return card["flavor"]
+    try:
+        return tcg.card(card["id"]).get("description") if card.get("id") else None
+    except Exception:                            # noqa: BLE001 - no entry: the stage tells the form
+        return None
 
 
 def smooth_disc(canvas):
@@ -635,23 +744,28 @@ def put_portrait(canvas, rgb, alpha):
 
 def portrait(card, own=None):
     """The portrait for card: the named card's, else the card's own (own(): (rgb, alpha)) while it still evolves
-    from what its own portrait shows, else found by name."""
+    from what its own portrait shows, else the form below its own when it evolves from its own Pokemon (forms),
+    else found by name."""
     if card.get("portrait"):
         return from_card(card["portrait"])
     if own and card["evolves_from"] == card.get("portrait_of"):
         return own()
+    form = forms.pre_form(card, _entry(card))
+    if form:                                     # Zygarde Stage 1 evolves from Zygarde: the 10% Forme
+        return find_form(card["evolves_from"], form)
     return find(card["evolves_from"])
 
 
 # ---------------------------------------------------------------- text
 @functools.lru_cache(maxsize=1)
 def evolves_style():
-    """dict(face, size, xscale, tracking, base) of the "Evolves from" line."""
-    path = _font_file(EVOLVES_FONT)
-    if path:
-        return dict(face=path, **EVOLVES_FIT)
-    warnings.warn(f"{EVOLVES_FONT} (Segoe UI Bold Italic) not found: the \"Evolves from\" line is set in Gill Sans, "
-                  f"which looks wider than the print; copy the font into the fonts folder to fix")
+    """dict(face, size, xscale, tracking, base) of the "Evolves from" line: the first of EVOLVES_FACES to be had."""
+    for name, fit in EVOLVES_FACES:
+        path = _font_file(name)
+        if path:
+            return dict(face=path, **fit)
+    warnings.warn(f"{EVOLVES_FACES[0][0]} (Segoe UI Semibold Italic) not found: the \"Evolves from\" line is set in "
+                  f"Gill Sans, which looks wider than the print; copy the font into the fonts folder to fix")
     return EVOLVES_FALLBACK
 
 
@@ -674,7 +788,52 @@ def strip_end(card):
     return MEGA_STRIP_END if mega else STRIP[2]
 
 
-def draw(canvas, card, parts, own=None, printed=False):
+def evolves_right(card):
+    """x the card's "Evolves from" line ends left of (squeezed to): STRIP_PAD short of its strip's end, an ex card's
+    by EX_EVOLVES_RIGHT (its strip's slanted end)."""
+    right = min(EVOLVES_RIGHT, strip_end(card) - STRIP_PAD)
+    return min(right, EX_EVOLVES_RIGHT) if card.get("family") == "ex" else right
+
+
+@functools.lru_cache(maxsize=1)
+def sv_ring():
+    """RGBA 733x1024: the Stage ring as Scarlet & Violet prints it (SV_RING_SOURCES' median), alpha on the annulus."""
+    out = cache.path("assets", f"sv-ring-v{SV_RING_VERSION}.png")
+    if out.exists():
+        return load_rgba(out)
+    stack = []
+    for cid in SV_RING_SOURCES:
+        try:
+            s = tcg.scan(cid)
+        except Exception:  # noqa: BLE001 - a missing scan is skipped
+            continue
+        rgb = np.clip(s[..., :3], 0, 255).astype(np.uint8)
+        if rgb.shape[:2] != (H, W):
+            rgb = np.asarray(Image.fromarray(rgb).resize((W, H), Image.LANCZOS))
+        stack.append(rgb.astype(np.float32))
+    if len(stack) < 3:
+        return None
+    st = np.stack(stack)
+    med = np.median(st, 0)
+    # frame where the prints agree: the ring is printed the same on all, the art behind it is not (the ring runs
+    # narrower at the lower right, where the disc meets the art)
+    spread = np.median(np.abs(st - med), 0).max(-1)
+    agree = np.clip((SV_RING_AGREE[1] - cv2.GaussianBlur(spread, (0, 0), 1.0)) / (SV_RING_AGREE[1] - SV_RING_AGREE[0]), 0, 1)
+    cx, cy, _ = meframe.PORTRAIT_DISC
+    yy, xx = np.mgrid[:H, :W]
+    d = np.hypot(xx - cx, yy - cy)
+    r0, r1, soft = SV_RING_R
+    ang = np.degrees(np.arctan2(yy - cy, xx - cx))           # 0 right, 90 down
+    art_side = (ang > SV_RING_ART_SIDE[0]) & (ang < SV_RING_ART_SIDE[1])
+    alpha = np.clip((r1 - d) / soft + 0.5, 0, 1) * (d >= r0) * np.where(art_side, agree, 1.0)
+    sprite = np.zeros((H, W, 4), np.float32)
+    sprite[..., :3] = med
+    sprite[..., 3] = alpha * 255
+    save_rgba(sprite, out)
+    return sprite
+
+
+def draw(canvas, card, parts, own=None, printed=False, era=None):
     """card["stage"]'s pieces `parts` (REGULAR, EX or a few of them); the disc gets the portrait and the strip the
     "Evolves from" line. Stage 0: the BASIC tab, when parts has the tab. printed: the card prints its own Stage
     pieces already (an SV / ME Stage card edited in place): its strip and disc stay (the caller clears the old line),
@@ -688,13 +847,22 @@ def draw(canvas, card, parts, own=None, printed=False):
     where = part_mask(parts)
     if printed:
         where &= ~part_mask(("strip", "disc"))
-    mega_in_place = card["stage"] == MEGA and "tab" in parts and shows_tab(canvas)
+    mega_in_place = card["stage"] in TAB_WORDS and "tab" in parts and shows_tab(canvas)
     if mega_in_place:
         where &= ~part_mask(("tab",))
     where[:, end:] &= ~_boxes()["strip"][:, end:]
+    if era == "sv":                 # the ME sprite's ring reaches past the SV ring (its own border's remnants)
+        cx, cy, _ = meframe.PORTRAIT_DISC
+        yy, xx = np.mgrid[:H, :W]
+        where &= ~(_boxes()["ring"] & (np.hypot(xx - cx, yy - cy) >= SV_RING_R[1]))
     paste(canvas, sprite, where)
     if mega_in_place:
-        set_mega(canvas)
+        set_mega(canvas, TAB_WORDS[card["stage"]])
+    if era == "sv" and "ring" in parts and not printed:
+        ring = sv_ring()
+        if ring is not None:
+            ra = ring[..., 3:4] / 255 * ~part_mask(("strip", "tab"))[..., None]
+            canvas[..., :3] = canvas[..., :3] * (1 - ra) + ring[..., :3] * ra
     if "disc" in parts:
         pic = portrait(card, own)
         if printed:                   # the old picture off first: a cut-out figure would not cover it
@@ -702,4 +870,4 @@ def draw(canvas, card, parts, own=None, printed=False):
         if pic is not None:
             put_portrait(canvas, *pic)
     if "strip" in parts:
-        evolves_line(canvas, card["evolves_from"], min(EVOLVES_RIGHT, end - STRIP_PAD))
+        evolves_line(canvas, card["evolves_from"], evolves_right(card))

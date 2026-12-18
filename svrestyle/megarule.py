@@ -16,6 +16,8 @@ taken off the band (its colour along x times its shading down y), "The Mega-Evol
 alike, put back, and the Pokemon's name set in white with an outline in the lettering's colours. A card that is not a
 Mega gets "Mega Evolution rule" on the badge instead.
 """
+import re
+
 import cv2
 import numpy as np
 
@@ -27,6 +29,7 @@ W, H = 733, 1024
 VERSION = 1
 KIND = "mega_rule"                 # the layers kind of what is drawn (foil plates cut it out)
 RULE = "When 1 of your Pokémon becomes a Mega Evolution Pokémon, your turn ends."
+SUFFIX = re.compile(r"[\s-]+(EX|ex|GX)$")      # a card kind after a Pokemon's name (Charizard-EX)
 # Mega ex Double Rares of me01 / me02: one badge, one place; only the name on its second line differs.
 SOURCES = ("me01-003", "me01-022", "me01-036", "me01-050", "me01-060", "me01-077", "me01-086", "me01-094",
            "me01-100", "me01-104", "me02-004", "me02-013", "me02-041", "me02-056", "me02-061", "me02-084")
@@ -146,7 +149,8 @@ def label_of(card):
     is the Mega-Evolved form of (what a MEGA-stage card evolves from, else its name without "Mega")."""
     name = card.get("name", "")
     if card.get("stage") == stage.MEGA and card.get("evolves_from"):
-        return [card["evolves_from"]], True
+        # the Pokemon, not the card: an XY Mega evolves from its Pokemon-EX ("Charizard-EX" -> "Charizard")
+        return [SUFFIX.sub("", card["evolves_from"]).strip() or card["evolves_from"]], True
     if name.startswith("Mega "):
         return [name[len("Mega "):]], True
     return ["Mega Evolution rule"], False
@@ -231,7 +235,16 @@ def _inside(xs, ys, polygon):
 
 
 def coverage(polygon):
-    """HxW float32: the share of each pixel inside the polygon."""
+    """HxW float32: the share of each pixel inside the polygon (kept by the polygon: a card set again after an edit
+    has the same panel)."""
+    try:
+        key = ("megarule", SS, tuple((float(x), float(y)) for x, y in polygon))
+    except (TypeError, ValueError):
+        return _coverage(polygon)
+    return ts.kept_map(key, lambda: _coverage(polygon))
+
+
+def _coverage(polygon):
     sub = (np.arange(SS) + 0.5) / SS - 0.5
     xs = (np.arange(W)[:, None] + sub).ravel()
     ys = (np.arange(H)[:, None] + sub).ravel()

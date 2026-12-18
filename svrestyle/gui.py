@@ -4,7 +4,12 @@ place, see modern.py), with its TCG Live holofoil re-made to fit the edits; or l
 Stadium, Pokemon Tool), edit its name, type and text, and render it as a Scarlet & Violet Trainer (trainer.py;
 a Scarlet & Violet or Mega Evolution Trainer keeps its art and is set again on its kind's frame); or load an Energy card (older Basic or Special Energy is set on a Mega Evolution Energy frame, a Special one with its
 name, text, the Energy it provides and frame to edit; Scarlet & Violet / Mega Evolution Energy is kept as printed,
-energy.py); or import a custom-set export and restyle or edit every Pokemon, Trainer and Energy card in it. Standard library
+energy.py); or load a Pokemon-GX, kept as printed, its type, name, HP, abilities, attacks and weakness row edited on
+its print (gxprint.py, gxedit.py); or a Pokemon VMAX, kept as printed and edited on its print the same way
+(vmaxedit.py), or a Pokemon VSTAR (vstaredit.py: its VSTAR Power too); a Pokemon V is restyled as ex, or with its "Keep it a Pokémon V" switch ("keep_v") kept as printed and
+edited on its print the same way (vedit.py; it renders and exports as layout "v"); or load an XY Mega
+Evolution Pokemon-EX ("M Charizard-EX"), restyled as a Mega Evolution era Mega ex (xymega.py); or import a custom-set
+export and restyle or edit every Pokemon, Trainer and Energy card in it. Standard library
 only; serves on 127.0.0.1.
 
   python -m svrestyle gui [--port 8765] [--fonts DIR] [--tcglive DIR] [--ptcg-sim DIR] [--no-browser]
@@ -16,19 +21,33 @@ API (JSON in and out unless noted):
                               whether a ptcg-sim folder is set for /api/push-set (ptcgSim), whether
                               /api/publish-set can upload to the site's bucket (ptcgSite), whether a publish
                               key (SVRESTYLE_PUBLISH_TOKEN, sent as X-Svrestyle-Key) would unlock both from a
-                              browser elsewhere (publishKey)
+                              browser elsewhere (publishKey), and boot: this run of the server (an address given
+                              ?v=<boot> is answered for the browser to keep for good: the icons)
   POST /api/suggest           {text, kind: "attack"|"ability"|"trainer", card?: {name, type, stage, hp}} ->
                               {text, notes: [str]}: the text rewritten in printed-card wording by Claude
                               (wording.suggest: ANTHROPIC_API_KEY, else the Claude Code CLI's login)
-  GET  /api/card?id=ID        {id, layout: "ex"|"me"|"modern"|"trainer"|"energy", name, card: editable fields}
+  GET  /api/card?id=ID        {id, layout: "ex"|"me"|"modern"|"gx"|"vmax"|"vstar"|"xymega"|"trainer"|"energy", name, card: editable
+                              fields}
   GET  /api/find/options      {sets: [{id, name}] newest first, rarities: [str]}: what the card search filters by
   POST /api/find              {name?, filters?: {category|types|stage|suffix|trainerType|regulationMark|rarity|set:
                               [str], hpMin?, hpMax?}, offset?, limit?} -> {total, cards: [{id, name, localId, set,
                               thumb}]}: a TCGdex search (tcg.find), Pokemon and Trainer cards, newest set first
-  POST /api/render            {id, edits?, style?, attacks?, foil?} -> {png: base64, warnings, layout, changes,
-                              foil?: {front: URL, base, reverse: {png: base64 white plate (card size), shader,
-                              material, cc, textures: {wp, etch?, cf?: URL}} | null}}
+  POST /api/render            {id, edits?, style?, attacks?, foil?, client?, seq?, have?} -> {png: base64, warnings,
+                              layout, changes, tag, foil?: {front: URL, base, reverse: {png: base64 white plate (card
+                              size), shader, material, cc, textures: {wp, etch?, cf?: URL}} | null}}
                               changes: what differs from the printed card, one line each (edit.changes)
+                              client, seq: the page and the number of this render among its own: once the page has
+                              asked for a newer one, a render still waiting its turn is not made (409 {superseded})
+                              have: the tag of the answer the page holds for this very request: when it still
+                              stands the answer is {same: true, tag} alone
+                              staged: true (with foil): when the holofoil needs a fill made (LaMa, 2 s and more: a
+                              card's first render) the answer is the card alone, with foilPending: true; the page
+                              shows it and asks again without `staged` for the holofoil
+                              ahead: true: the card is set ahead for a page that does not wait (a card just added
+                              to its list): the answer is {ahead: true}, or 409 {gaveWay} when a render somebody
+                              waits for came (what it made by then is kept)
+                              {hold: true} alone: somebody is at work on the page (its first key or click after a
+                              pause): cards being set ahead give way, and none is set for AHEAD_HOLD s
   GET  /api/foil/file/T/NAME  a texture of the render whose foil answer gave token T (1024x1024 PNG)
   GET  /api/foil/shaders.json the game's TPCi/Cards3D shaders as GLSL ES 3.00 (from the extract's WebApp)
   GET  /api/foil/materials.json  its MAT_Cards3D_* materials, texture URLs under /api/foil/tex/
@@ -43,7 +62,7 @@ API (JSON in and out unless noted):
   POST /api/export-set        {items: [{id, edits?, style?, attacks?, foil?}], title?, code} -> application/zip:
                               the set for ptcg-sim (<set id>/set.json, <nnn>/high.webp + low.webp, CHANGELOG.md;
                               see export.py)
-  POST /api/push-set          {items, title?, code, force?, allowShrink?} -> a job (GET /api/set-job): the same set
+  POST /api/push-set          {items, title?, code, force? (true | "ex" | "v"), allowShrink?} -> a job (GET /api/set-job): the same set
                               written into the simulator's custom-sets folder (SVRESTYLE_PTCG_SIM), which the
                               running simulator reloads; only cards changed since the last push are rendered
                               (export.write_set_dir), every card with force. A push never takes a card out of the
@@ -55,9 +74,11 @@ API (JSON in and out unless noted):
                               uploaded to the site's bucket by the simulator's scripts/custom-sets/publish.mjs
                               (rclone remote CUSTOM_SETS_R2_REMOTE); the site (Render) picks it up within ~10 s.
                               Fewer cards than the site's copy is refused like fewer than the simulator's
-  GET  /api/set-job?job=ID    a send or publish job: {id, kind: "push"|"publish", code, setId, state: "running"|"done"|
-                              "failed"|"cancelled", phase: "rendering"|"writing"|"uploading", done, total, current,
-                              elapsed (s), cancelling, result, error, pushed}. result (state done) is the push's
+  GET  /api/set-job?job=ID&mark=M  a send or publish job: {id, kind: "push"|"publish", code, setId, state: "running"|
+                              "done"|"failed"|"cancelled", phase: "rendering"|"writing"|"uploading", done, total,
+                              current, elapsed (s), cancelling, result, error, pushed, mark}. With mark (the mark of
+                              the answer the page has) the answer waits, SET_JOB_WAIT s at most, until the job has
+                              moved on from it: the page hears of each step as it happens. result (state done) is the push's
                               answer {setId, rendered, reused, written: [path], unchanged, removed: [card folder]},
                               plus published: {sets: [{setId, uploaded, uploadedBytes, reused, skipped, unchanged}],
                               deleted} for a publish. pushed is that answer once the files are in the simulator's
@@ -72,7 +93,26 @@ API (JSON in and out unless noted):
   POST /api/set-job/cancel    {job} -> its progress (cancelling: true). Before the first file is written nothing
                               changes; a publish stops its upload (the site keeps the copy it had); a send that is
                               writing finishes. The three /api/set-job routes need what push-set needs: this
-                              machine's browser, or the publish key
+                              machine's browser, or the publish key.
+                              push-set and publish-set take engineFix: true to teach the engine the cards whose text
+                              is new to the set (below); the job's answer then has engine: {checked, toTest, cards:
+                              [{id, name, parts: [line]}], job: engine job id | null, engine, error}
+  POST /api/engine-check      {items} -> whether the simulator's rules engine runs the cards' text (engine.py): {engine:
+                              {commit, note}, cards: [{id, name, category, parts: [{kind, name, text, verdict, detail,
+                              edited, handled, test}], toTest, error?}], toTest}. Anyone may ask
+  POST /api/engine-fix        {items} -> an engine job (a headless Claude Code session tests the parts to test in the
+                              engine, implements what does not run, and the job opens a pull request to the simulator's main), or
+                              {none: true, check} when nothing is to test. Trusted only, like push-set
+  GET  /api/engine-job?job=ID&after=N  the job: {id, state: "queued"|"running"|"done"|"failed"|"cancelled"|
+                              "interrupted", phase, cards, commits, pr, result, resultText, stats, error,
+                              events: [{n, t, kind, text, sub}] from number N on, next, elapsed, position}; no job: the
+                              running one, else the next waiting, else the newest ({none: true} when there is none)
+  POST /api/engine-job/cancel {job} -> its view: a waiting job is dropped, a running one's process stopped (work the
+                              session committed stays on its branch)
+  POST /api/engine-job/say    {job, text} -> its view: a message from the user to the session (engine.say); it joins the
+                              session's turn, or waits for its brief when it has not started. Turns hold on
+  POST /api/engine-job/hold   {job, hold} -> its view: hold on, the session waits for the user (phase "yours") when its
+                              turn ends; off ("Go on"), the job carries on. The view has hold and waiting
   POST /api/zip              {items: [{id, edits?, style?, attacks?, foil?}], title?} -> application/zip (with foil
                               also the 1024x1024 front, the white plates and <card>-foil.json, see foil.files), and
                               CHANGELOG.md
@@ -106,6 +146,10 @@ API (JSON in and out unless noted):
   POST /api/projects/undelete {id} -> {name, saved, rev}: a deleted project back, under its name (or "<name>
                               (restored)" when another project has it now)
 
+What the browser may keep: the page, the scripts, the printed cards, the icons and the foil data carry an ETag and
+are sent again only when they changed (304 otherwise); an address naming this run (?v=<boot>) or a render's token
+(/api/foil/file/) is kept for good; every other answer is of the moment (no-store).
+
 Projects are JSON files under the cache folder (SVRESTYLE_CACHE/projects), so work resumes after a restart. Each
 save or patch raises the project's rev; a page that missed some (reconnecting) reads the project again. Before a
 project is written over, its file is copied to projects/.history/<project>/: always before a whole save or a
@@ -113,14 +157,18 @@ restore, and while patches come in once every HISTORY_EVERY s and once more when
 (the newest HISTORY_KEEP stay). Delete moves the file to projects/.trash/ (the newest TRASH_KEEP stay).
 """
 import base64
+import contextlib
+import copy
 import datetime
 import functools
 import hashlib
 import hmac
+import importlib
 import io
 import itertools
 import json
 import os
+import random
 import re
 import secrets
 import shutil
@@ -134,13 +182,13 @@ from collections import OrderedDict, deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import numpy as np
 from PIL import Image
 
-from . import (cache, compose, edit, energy, export, foil, follow, layers, mecompose, meframe, modern, tcg, trainer,
-               wording)
+from . import (bwr, cache, compose, dual, edit, energy, engine, export, foil, follow, gx, gxprint, hybrid, inpaint, irex, japanese, japrint, layers,
+               mecompose, meframe, modern, scratch, tcg, trainer, vedit, vmaxedit, vstaredit, wording, xymega)
 
 PAGE = Path(__file__).with_name("gui.html")
 STATIC = Path(__file__).with_name("static")
@@ -154,7 +202,8 @@ TEXTURE_NAME = re.compile(r"[A-Za-z0-9_]{1,80}")
 FILE_NAME = re.compile(r"[\w.-]{1,120}\.png")
 MAX_BODY = 8 << 20
 MAX_ZIP_ITEMS = 60
-STYLES = ("hybrid", "panel")
+STYLES = ("hybrid", "panel", "border", "mega")     # border: a GX as printed, Mega Evolution border; mega: GX on the
+#                                                   Mega ex frame (its rule the Pokemon ex rule)
 PROJECT_NAME = re.compile(r"\w[\w .,'()&+#-]{0,59}")
 MAX_PROJECT = 4 << 20                 # bytes of one saved project
 POLL_WAIT = 20                        # s a poll waits for news before answering with none (tunnels cut at ~100 s)
@@ -176,7 +225,7 @@ MIN_PUBLISH_KEY = 16                  # characters; a shorter SVRESTYLE_PUBLISH_
 SET_JOB_KEEP = 8                      # finished sends and publishes kept for a page that asks late
 CANCEL_POLL = 0.5                     # s between looks at a cancel while the publish script runs
 SITE_CHECK_TIMEOUT = 20               # s the bucket's index may take to read before a publish is checked without it
-CARD_FILE = re.compile(r"(\d{3})/high\.webp")    # a card of a published set, among the files of the bucket's index
+CARD_FILE = re.compile(r"([0-9]{3}|[1-9][0-9]{3})/high\.webp")    # a card of a published set, among the files of the bucket's index
 
 _render_lock = threading.Lock()       # LaMa, fonts and the asset builders are not thread-safe
 _push_lock = threading.Lock()         # one write into the simulator's folder at a time
@@ -184,6 +233,13 @@ _set_jobs = OrderedDict()             # job id -> a send or publish in the backg
 _set_jobs_lock = threading.Lock()
 _renders = OrderedDict()              # request key -> Render; the last few, for zip downloads
 _RENDER_CACHE = 48
+PNG_LEVEL = 2                         # zlib level of the PNGs made for the page (see _png)
+BOOT = secrets.token_hex(4)           # names this run of the server: an address that carries it never changes its
+#                                       answer, so a browser may keep that answer for good (icons, foil textures)
+FOREVER = "public, max-age=31536000, immutable"
+SET_JOB_WAIT = 1.0                    # s a look at a send or publish waits for news of it before answering with none
+_latest_render = {}                   # page (its client id) -> the number of the newest render it asked for
+_originals = cache.Recent(24 << 20)   # original_png's last answers, by card and its scan file
 
 
 class UserError(ValueError):
@@ -202,15 +258,99 @@ class DropsCards(Exception):
         self.info = info
 
 
+class Superseded(Exception):
+    """The page that asked for a render has asked for a newer one since: this one is not made (nobody would see it)."""
+
+
+class FillNeeded(BaseException):
+    """A fill has to be made (LaMa, 2 s and more) for the holofoil of a render asked to answer with the card first
+    (render's callers: /api/render with `staged`). Not an Exception: nothing between the fill and the render takes it
+    for a fill that failed."""
+
+
+class GaveWay(BaseException):
+    """A render made ahead (nobody waits for it) left the renderer to one somebody waits for."""
+
+
+# How a card's first render goes: nearly all of it is LaMa's fills (inpaint.py: 2 s each, kept for good once made).
+# A render is told by _mode, per thread, what to do when a fill has to be made (inpaint.before_fill, _before_fill):
+#   defer: the page asked for the card first (`staged`): a fill for the holofoil (one asked for outside the card's own
+#          setting, _setting) is not waited for: FillNeeded, and the page gets the card, then asks for the holofoil
+#   ahead: the render is made ahead for a card just added to the list (`ahead`): it stops at a fill, or at the next
+#          setting, when a render somebody waits for is queued (_queued) or a page has said somebody is at work
+#          (hold_ahead: the page says so at the first key or click, before its render is asked for, so the fill in
+#          hand, which cannot be stopped, is over by then): GaveWay; the fills it made are kept
+# (The renderer is not handed over during a fill: the asset builders hold locks of their own round theirs.)
+_mode = threading.local()
+_queued = 0                           # renders somebody waits for that are waiting their turn at the renderer
+_queued_lock = threading.Lock()
+_held_until = 0.0                     # time.monotonic() until which no card is set ahead (hold_ahead)
+AHEAD_HOLD = 5.0                      # s a page's word that somebody is at work holds
+
+
+def hold_ahead(seconds=AHEAD_HOLD):
+    """Somebody is at work on a page: cards being set ahead give way at their next fill, and none is set for
+    `seconds`."""
+    global _held_until
+    _held_until = max(_held_until, time.monotonic() + seconds)
+
+
+def _wanted():
+    """Whether the renderer is wanted by somebody who waits: a card set ahead gives way."""
+    return bool(_queued) or time.monotonic() < _held_until
+
+
+def _queue(n):
+    global _queued
+    with _queued_lock:
+        _queued += n
+
+
+def _before_fill():
+    if getattr(_mode, "ahead", False) and _wanted():
+        raise GaveWay("a render somebody waits for came")
+    if getattr(_mode, "defer", False) and not getattr(_mode, "setting", 0):
+        raise FillNeeded("the holofoil needs a fill")
+
+
+inpaint.before_fill = _before_fill
+
+
+@contextlib.contextmanager
+def _setting():
+    """Round the setting of the card itself (not its holofoil): a fill asked for in here is waited for even by a
+    render that answers with the card first: there is no card without it."""
+    if getattr(_mode, "ahead", False) and _wanted():
+        raise GaveWay("a render somebody waits for came")
+    _mode.setting = getattr(_mode, "setting", 0) + 1
+    try:
+        yield
+    finally:
+        _mode.setting -= 1
+
+
+@contextlib.contextmanager
+def _deferring():
+    """Round a render that is to leave (FillNeeded) rather than wait for a fill for its holofoil."""
+    _mode.defer = True
+    try:
+        yield
+    finally:
+        _mode.defer = False
+
+
 class Render(tuple):
     """(png bytes, warnings, layout, holo). holo, when asked for: (foil.json record, {file name: bytes} as
-    foil.files writes them, {"base" | "reverse": white plate PNG at card size, for the preview})."""
+    foil.files writes them, {"base" | "reverse": white plate PNG at card size, for the preview}, the token its
+    texture URLs carry)."""
     def __new__(cls, png, notes, layout, holo=None):
         return super().__new__(cls, (png, notes, layout, holo))
 
 
 # ---------------------------------------------------------------- cards
 def layout_of(card_id):
+    if scratch.is_scratch(card_id):             # a Trainer made from scratch (scratch.py)
+        return "trainer"
     if not edit.valid_card_id(card_id):
         raise UserError(f"{card_id!r} is not a TCGdex card id (like swsh6-99 or sm10-19)")
     try:
@@ -223,13 +363,118 @@ def layout_of(card_id):
         return "energy"
     if modern.is_modern(card_id):
         return "modern"
-    return "ex" if data.get("name", "").endswith(" V") else "me"
+    return _pokemon_layout(data.get("name", ""))
+
+
+def _pokemon_layout(name):
+    """An older Pokemon's layout by its name: a Pokemon-GX is kept as printed ("gx", gxprint.py), so is a Pokemon
+    VMAX ("vmax", vmaxedit.py) and a Pokemon VSTAR ("vstar", vstaredit.py), an XY Mega
+    Evolution Pokemon-EX becomes a Mega ex ("xymega", xymega.py; a Primal Reversion is refused there), a Pokemon V is
+    restyled as ex, the rest as Mega Evolution cards."""
+    if xymega.takes_name(name):
+        return "xymega"
+    if gx.SUFFIX.search(str(name)):
+        return "gx"
+    if vmaxedit.takes_name(name):
+        return "vmax"
+    if vstaredit.takes_name(name):
+        return "vstar"
+    return "ex" if compose.takes_name(name) else "me"
+
+
+READ_KEEP = 600                       # s an answer of read() is kept at least, and up to twice that (not all at once)
+_reads = {}                           # card id -> {files, until, serial, layout, card, warnings}: read()'s answers
+_reads_lock = threading.Lock()
+_read_serials = itertools.count(1)
+
+
+def _read_files(card_id):
+    """What a kept answer of read() stands on, or None for a card whose answer is not kept. A card TCGdex gave is
+    read from its record in the cache and, some, its scan (a GX's frame is looked at), and from which sets TCGdex
+    lists: while those three files stay as they are the answer is the same. Any other card (Japanese, from TCG
+    Live's card database, revealed early, a print TCGdex lacks) has no record there and is read each time."""
+    if not edit.valid_card_id(card_id) or japanese.is_japanese(card_id) or scratch.is_scratch(card_id):
+        return None
+    record = cache.file_key(cache.where("data", f"{card_id}.json"))
+    if record is None:
+        return None
+    return (record, cache.file_key(cache.where("scans", f"{card_id}.png")),
+            cache.file_key(cache.where("data", "sets.json")), tcg.TCGLIVE, id(tcg.card), id(tcg.scan))
+
+
+def _read_kept(card_id):
+    """read()'s kept answer for the card, if what it stands on is as it was (and it is not too old); else None."""
+    files = _read_files(card_id) if isinstance(card_id, str) else None
+    if files is None:
+        return None, None
+    with _reads_lock:
+        held = _reads.get(card_id)
+    if held and held["files"] == files and time.monotonic() < held["until"]:
+        return held, files
+    return None, files
+
+
+def _read_again(card_id):
+    """-> (the kept answer that stands in for a read of the card now, or None; what a new answer would stand on).
+    A read may warn (a Trainer's kind guessed, its text missing), and a render or a set's build records those
+    warnings as its notes (cache.recording): a kept answer gives them again here, and one kept while nobody recorded
+    (its warnings not known) does not stand in while somebody does."""
+    log = cache.recording()
+    if log is False:
+        return None, None
+    held, files = _read_kept(card_id)
+    if held and (held["warnings"] is not None or log is None):
+        for message in held["warnings"] or ():
+            warnings.warn(message)
+        return held, files
+    return None, files
 
 
 def read(card_id):
+    """(layout, card): the card as printed, in the shape its composer and the editor take. Reading some cards takes a
+    while (a Pokemon-GX's scan is decoded and its frame compared, 40 ms), and a send, a push plan or a changelog reads
+    every card of a set, some twice: an answer is kept while the files it was read from stay as they are
+    (_read_files), READ_KEEP s or so, with the warnings the read gave (_read_again). Each caller gets its own copy."""
+    held, files = _read_again(card_id)
+    if held:
+        return held["layout"], copy.deepcopy(held["card"])
+    caught = cache.recording()
+    caught = caught if isinstance(caught, list) else None
+    start = len(caught) if caught is not None else 0
+    layout, card = _read(card_id)
+    # (the read itself may have fetched its files: kept from the next one on; files just written are not gone by yet)
+    if files is not None and files == _read_files(card_id) and all(cache.settled(k) for k in files[:3] if k):
+        entry = {"files": files, "until": time.monotonic() + READ_KEEP * (1 + random.random()),
+                 "serial": next(_read_serials), "layout": layout, "card": copy.deepcopy(card),
+                 "warnings": [w.message for w in caught[start:]] if caught is not None else None}
+        with _reads_lock:
+            if len(_reads) > 20000:
+                _reads.clear()
+            was = _reads.get(card_id)
+            if was and (was["files"], was["layout"], was["card"]) == (files, layout, card):
+                entry["serial"] = was["serial"]      # read again (for its warnings) and the same: the same answer
+            _reads[card_id] = entry
+    return layout, card
+
+
+def _read(card_id):
     layout = layout_of(card_id)
-    reader = {"ex": compose.read_card, "me": mecompose.read_card, "modern": modern.read_card,
-              "trainer": trainer.read_card, "energy": energy.read_card}[layout]
+    if japanese.is_japanese(card_id):           # a Japanese card the editor cannot make English yet
+        from . import japrint
+        try:
+            why = japrint.refusal(card_id, layout)
+        except cache.DownloadError as e:
+            raise UserError(str(e)) from e
+        if why:
+            raise UserError(why)
+    if scratch.is_scratch(card_id):             # read each time: a blank Item and its picture's place on disk
+        try:
+            return layout, scratch.read_card(card_id)
+        except SystemExit as e:
+            raise UserError(str(e)) from e
+    reader = {"ex": compose.read_card, "me": mecompose.read_card, "modern": modern.read_card, "gx": gxprint.read_card,
+              "vmax": vmaxedit.read_card, "vstar": vstaredit.read_card,
+              "xymega": xymega.read_card, "trainer": trainer.read_card, "energy": energy.read_card}[layout]
     try:
         card = reader(card_id)
     except SystemExit as e:                     # the composers refuse unsupported cards this way
@@ -237,6 +482,21 @@ def read(card_id):
     except cache.DownloadError as e:
         raise UserError(str(e)) from e
     return layout, card
+
+
+def new_scratch(body):
+    """A Trainer made from scratch (scratch.py): {"image": the picture, base64 (a data: URL's too)} -> card_summary of
+    the new card, its picture kept on the server."""
+    data = body.get("image") if isinstance(body, dict) else None
+    if not isinstance(data, str) or not data:
+        raise UserError("image: send the picture as base64")
+    data = data.split(",", 1)[1] if data.startswith("data:") else data
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError as e:
+        raise UserError("image: not base64") from e
+    card_id = scratch.save_image(raw)
+    return card_summary(card_id)
 
 
 def find_cards(body):
@@ -255,23 +515,57 @@ def find_options():
         raise UserError(str(e)) from e
 
 
+def canonical(card_id):
+    """(the id the editor works with, a note or None): an English id as typed; a Japanese card typed as its set and
+    number ("M6-080", "M6 80", "ja-M6-80", Limitless's file name "M6_80_R_JP.png" or its address) as its id
+    (ja-M6-080); a Japanese card printed in English with the same art as that English card (japanese.twin_of)."""
+    text = (card_id or "").strip() if isinstance(card_id, str) else ""
+    if edit.CARD_ID.fullmatch(text) or scratch.is_scratch(text):
+        return text, None
+    m = re.search(r"(?:/tpc/[^/]+/)?([A-Za-z0-9.+-]+?)_(\w+?)_R_JP(?:_\w+)?(?:\.png)?$", text)
+    if m:                                              # a Limitless scan's name or address
+        text = f"{m.group(1)}-{m.group(2)}"
+    ja = text if edit.JA_CARD_ID.fullmatch(text) and japanese.split(text) else None
+    ja = japanese.normalise(ja or text)
+    if not ja:
+        return text, None
+    try:
+        twin = japanese.twin_of(ja)
+    except (ValueError, cache.DownloadError) as e:
+        raise UserError(str(e)) from e
+    if twin:
+        return twin, (f"{japanese.tcgdex_id(ja)} is printed in English with the same art: {twin} "
+                      f"({tcg.card(twin).get('set', {}).get('name', '')}), its English print is used")
+    return ja, None
+
+
 def card_summary(card_id):
+    card_id, note = canonical(card_id)
     layout, card = read(card_id)
-    return {"id": card_id, "layout": layout, "name": f"{card['prefix']} {card['name']}".strip(),
+    name = f"{card['prefix']} {card['name']}".strip() + {"gx": " GX", "vmax": vmaxedit.SUFFIX,
+                                                           "vstar": vstaredit.SUFFIX}.get(layout, "")
+    return {"id": card_id, "note": note, "japanese": japanese.summary(card_id), "layout": layout, "name": name,
+            "scratch": bool(card.get("scratch")),
             "type": card.get("type", card.get("kind")), "gen9": modern.is_modern(card_id),
             "energy": card.get("energy"),
-            "ace": bool(card.get("ace")), "card": edit.editable(card)}
+            "ace": bool(card.get("ace")), "ace_convert": bool(card.get("ace_convert")),
+            "gx": layout == "gx", "vmax": layout == "vmax", "vstar": layout == "vstar", "card": edit.editable(card)}
 
 
 def _png(arr, mode=None):
     buf = io.BytesIO()
-    Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), mode).save(buf, "PNG")
+    # (zlib level 2 of 9: the same pixels in half the time of the default 6, the file 5 % larger)
+    Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), mode).save(buf, "PNG", compress_level=PNG_LEVEL)
     return buf.getvalue()
 
 
-def render(card_id, edits=None, style="hybrid", attacks=True, holo=False):
+def render(card_id, edits=None, style="hybrid", attacks=True, holo=False, stale=None, ahead=False):
     """-> Render; cached by request. holo: also re-make the card's TCG Live holofoil for this render: the plates
-    follow every edit (HP, costs, Ability badge, weakness, resistance and retreat icons are cut out where drawn)."""
+    follow every edit (HP, costs, Ability badge, weakness, resistance and retreat icons are cut out where drawn).
+    stale: () -> True once nobody waits for this render any more (the page asked for a newer one): asked when its
+    turn comes, after the renders before it, and then it is not made (Superseded).
+    ahead: nobody waits for this render (a card just added, set while the page is idle): it gives way (GaveWay) to
+    any render somebody does wait for, when its turn comes and before each fill."""
     if style not in STYLES:
         raise UserError(f"style: one of {', '.join(STYLES)}")
     if holo and not tcg.TCGLIVE:
@@ -281,39 +575,114 @@ def render(card_id, edits=None, style="hybrid", attacks=True, holo=False):
     if key in _renders:
         _renders.move_to_end(key)
         return _renders[key]
-    with _render_lock, warnings.catch_warnings(record=True) as caught, layers.recording() as drawn:
-        warnings.simplefilter("always")
-        layout, original = read(card_id)        # its warnings shown too (a Trainer's kind guessed, its text missing)
-        ace = layout == "trainer" and original.get("ace")
-        card = edit.apply(original, edits) if edits else original
-        if layout == "energy":
-            img, _ = energy.compose_card(card_id, card=card)
-            built = energy.build_foil(card, img, drawn) if holo else None
-        elif layout == "trainer":
-            img, _ = trainer.compose_card(card_id, card=card)
-            built = (foil.build_ace(card_id, card, img, drawn, original) if ace
-                     else foil.build_ace_convert(card, img, drawn) if original.get("ace_convert")
-                     else foil.build_trainer(card_id, card, img, drawn)) if holo else None
-        elif layout == "modern":
-            img, report = modern.compose_card(card_id, card, original)
-            built = foil.build_modern(card_id, card, img, drawn, original) if holo else None
-        else:
-            if layout == "ex":
-                img, _ = compose.compose(card_id, compose.Options(style=style, attacks=bool(attacks)), card=card)
+    waits = not ahead                           # counted while it waits its turn: a render made ahead gives way to it
+    _mode.ahead = bool(ahead)
+    if waits:
+        _queue(1)
+    try:
+        with _render_lock, warnings.catch_warnings(record=True) as caught, layers.recording() as drawn:
+            if waits:
+                _queue(-1)
+                waits = False
+            if key in _renders:                 # made while this one waited its turn (another page, a send)
+                return _renders[key]
+            if stale and stale():
+                raise Superseded("a newer render was asked for")
+            if ahead and _wanted():
+                raise GaveWay("a render somebody waits for came")
+            warnings.simplefilter("always")
+            layout, original = read(card_id)    # its warnings shown too (a Trainer's kind guessed, its text missing)
+            ace = layout == "trainer" and original.get("ace")
+            card = edit.apply(original, edits) if edits else original
+            layout, original = kept_v(card_id, layout, original, card)
+            if layout == "energy":
+                with _setting():
+                    img, _ = energy.compose_card(card_id, card=card)
+                built = energy.build_foil(card, img, drawn) if holo else None
+            elif layout == "trainer":
+                with _setting():
+                    img, _ = trainer.compose_card(card_id, card=card)
+                built = (foil.build_ace(card_id, card, img, drawn, original) if ace
+                         else foil.build_ace_convert(card, img, drawn) if card.get("ace_convert")
+                         else foil.build_trainer(card_id, card, img, drawn)) if holo else None
             else:
-                img, _ = mecompose.compose_card(card_id, bool(attacks), card=card)
-            built = foil.build(card_id, layout, img, drawn, card) if holo else None
-    notes = [str(w.message) for w in caught if "torch.jit" not in str(w.message)]
+                img, built = pokemon(card_id, layout, card, original, style, attacks, holo)
+    finally:
+        _mode.ahead = False
+        if waits:
+            _queue(-1)
+    # a dual-type card is set twice (once per type): its warnings once
+    notes = list(dict.fromkeys(str(w.message) for w in caught if "torch.jit" not in str(w.message)))
     made = None
     if built:
         record, written = foil.files(built, f"{card_id}-{layout}", card_id)
         plates = {k: _png(foil.card_space(built[k][1]), "L") for k in ("base", "reverse") if built[k]}
-        made = (record, written, plates, hashlib.sha256(key.encode()).hexdigest()[:20])
+        made = (record, written, plates, hashlib.sha256((BOOT + key).encode()).hexdigest()[:20])
     result = Render(_png(img), notes, layout, made)
     _renders[key] = result
     while len(_renders) > _RENDER_CACHE:
         _renders.popitem(last=False)
     return result
+
+
+def kept_v(card_id, layout, original, card):
+    """(layout, original) a card is set by: a Pokemon V its edits keep a V (edit.apply gave vedit's card) is set on
+    its print (vedit.LAYOUT, the V as vedit reads it); any other card as read()."""
+    if edit.is_v_print(card) and not edit.is_v_print(original):
+        return vedit.LAYOUT, vedit.read_card(card_id)
+    return layout, original
+
+
+def pokemon(card_id, layout, card, original, style="hybrid", attacks=True, holo=False):
+    """A Pokemon card set ("ex", "me" or "modern" layout, an XY Mega made Mega ex: "xymega", or a GX kept as
+    printed: "gx", a VMAX kept as printed: "vmax", a V kept a V: "v") and, with holo, its holofoil: (RGBA, foil.build's
+    dict or None: a GX, VMAX or V keeps its print's own, edited (foil.build_gx, foil.build_vmax); none is made yet for
+    an XY Mega). A dual-type card (dual.py) is set on each of its types and the two put together along its split,
+    foil too."""
+    if layout == "vmax":                        # edited on its own print (vmaxedit.py), its own holofoil too
+        with layers.recording() as drawn, _setting():
+            img = vmaxedit.compose_card(card_id, card, original)[0]
+        return img, foil.build_vmax(card_id, card, img, drawn, original) if holo else None
+    if layout == vstaredit.LAYOUT:              # a VSTAR: edited on its print (vstaredit.py) as a VMAX is
+        with layers.recording() as drawn, _setting():
+            img = vstaredit.compose_card(card_id, card, original)[0]
+        return img, foil.build_vmax(card_id, card, img, drawn, original, vstaredit) if holo else None
+    if layout == vedit.LAYOUT:                  # a V kept a V: edited on its print (vedit.py) as a VMAX is
+        with layers.recording() as drawn, _setting():
+            img = vedit.compose_card(card_id, card, original)[0]
+        return img, foil.build_vmax(card_id, card, img, drawn, original, vedit) if holo else None
+    if layout == "gx":                          # edited on its own print (gxedit.py), its own holofoil too
+        with layers.recording() as drawn, _setting():
+            img = gxprint.compose_card(card_id, card, original)[0]
+        return img, foil.build_gx(card_id, card, img, drawn, original) if holo else None
+
+    def one(c):
+        with layers.recording() as drawn:
+            if layout == "xymega":             # no holofoil made for the Mega ex frame yet
+                look = style if style in xymega.STYLES else "hybrid"
+                with _setting():
+                    return xymega.compose_card(card_id, c, bool(attacks), look)[0], None
+            if layout == "modern":
+                with _setting():
+                    img, _ = modern.compose_card(card_id, c, original)
+                if irex.makes(c):               # an Illustration Rare made ex: its own plates, the ex frame's laid on
+                    return img, irex.build_foil(card_id, c, img, original) if holo else None
+                return img, foil.build_modern(card_id, c, img, drawn, original) if holo else None
+            with _setting():
+                if layout == "ex":
+                    img, _ = compose.compose(card_id, compose.Options(style=style, attacks=bool(attacks)), card=c)
+                else:
+                    img, _ = mecompose.compose_card(card_id, bool(attacks), card=c)
+            if layout == "ex" and style in ("border", "mega"):
+                return img, None                # no holofoil re-made for these (border: the print kept)
+            return img, foil.build(card_id, layout, img, drawn, c) if holo else None
+
+    if not dual.types(card):
+        return one(card)
+    if layout == "modern" and (bwr.carries(card_id) or irex.carries(card_id) or japrint.full_art(card_id)):   # no type colour to split: the pair
+        return one(dict(card, dual=dual.types(card)))
+    (first, first_foil), (second, second_foil) = (one(c) for c in dual.renders(card))
+    return dual.blend(first, second), dual.blend_built(first_foil, second_foil)
 
 
 def follow_type(card_id, edits):
@@ -322,23 +691,77 @@ def follow_type(card_id, edits):
     layout, original = read(card_id)
     if layout in ("trainer", "energy") or not edit.retypes(original):
         raise UserError("only a Pokémon that can change type has a type to follow")
+    if layout == "gx":
+        raise UserError("a Pokémon-GX is kept as printed: its costs, weakness and resistance stay")
+    if layout == "vmax":
+        raise UserError("a Pokémon VMAX is kept as printed: its costs, weakness and resistance stay")
+    if layout == "vstar":
+        raise UserError("a Pokémon VSTAR is kept as printed: its costs, weakness and resistance stay")
+    if edits and edit.keeps_v(original, edits):
+        raise UserError("a Pokémon V kept as printed: its costs, weakness and resistance stay")
     return follow.follow(original, edit.apply(original, edits) if edits else original)
 
 
 LAYOUT_NOTES = {"ex": "Restyled as a Scarlet & Violet ex card", "me": "Restyled as a Mega Evolution card",
+                "gx": "Kept as printed (Pokémon-GX)", "vmax": "Kept as printed (Pokémon VMAX)",
+                "vstar": "Kept as printed (Pokémon VSTAR)",
+                vedit.LAYOUT: "Kept as printed (Pokémon V)", "xymega": "Restyled as a Mega Evolution ex card",
                 "trainer": "Restyled as a Scarlet & Violet Trainer", "energy": "Restyled as a Mega Evolution Energy"}
 
 
+_changes = cache.Recent(16 << 20)     # card_changes' last answers
+
+
 def card_changes(card_id, edits=None, style="hybrid", attacks=True):
-    """-> (printed name, [what differs from the printed card]): the restyle itself, then edit.changes."""
+    """-> (printed name, [what differs from the printed card]): the restyle itself, then edit.changes. A set's
+    changelog asks this of every card at every send: the answer is kept while read()'s answer for the card is (the
+    card as printed) and the edits and options are the same."""
+    def key(kept):
+        try:
+            return kept and (card_id, kept["serial"], json.dumps(edits, sort_keys=True, ensure_ascii=False), style,
+                             bool(attacks), id(read), id(tcg.card))
+        except (TypeError, ValueError):
+            return None
+    asked = key(_read_again(card_id)[0])         # (with the warnings of the read the kept answer stands in for)
+    held = _changes.get(asked) if asked else None
+    if held is not None:
+        return held[0], list(held[1])
+    name, lines = _card_changes(card_id, edits, style, attacks)
+    asked = key(_read_kept(card_id)[0])          # (the first read of the card is the one that numbers it)
+    if asked:
+        _changes.put(asked, (name, tuple(lines)), 200 + len(name) + sum(len(line) for line in lines))
+    return name, lines
+
+
+def _card_changes(card_id, edits=None, style="hybrid", attacks=True):
     layout, original = read(card_id)
     card = edit.apply(original, edits) if edits else original
+    layout, original = kept_v(card_id, layout, original, card)    # a V kept a V: its changes from the V as printed
     notes = []
+    ja = japanese.summary(card_id)
+    if ja:                                     # a Japanese card set in English (japrint.py)
+        notes.append(f"Set in English from the Japanese print {ja['id']} ({ja['name']})" +
+                     (f": card text as {ja['counterpart']} prints it" if ja["counterpart"] else "") +
+                     (f"; machine-translated: {', '.join(ja['translated'])}" if ja["translated"] else ""))
     if layout in LAYOUT_NOTES and not modern.is_modern(card_id):     # a Gen 9 Trainer is set again, not restyled
-        notes.append(LAYOUT_NOTES[layout] + (" (translucent type panel)" if layout == "ex" and style == "panel" else ""))
-        if not attacks and layout not in ("trainer", "energy"):
+        if layout == "ex" and style == "border":
+            notes.append("Kept as printed with a Mega Evolution border")
+        elif layout == "ex" and style == "mega":
+            notes.append("Restyled as a Mega Evolution ex card (Pokémon ex rule)")
+        else:
+            notes.append(LAYOUT_NOTES[layout] + (" (translucent type panel)" if layout in ("ex", "xymega")
+                                                 and style == "panel" else ""))
+        if layout == "ex" and style != "border" and original.get("gx_attacks"):
+            notes.append("GX attack left off: " + ", ".join(a.get("name", "") for a in original["gx_attacks"]))
+        if layout == "xymega" and xymega.rule_of(card):
+            notes.append("MEGA stage, as XY played it: its rule box says 2 Prize cards")
+        if not attacks and layout not in ("trainer", "energy", "gx", "vmax", "vstar", vedit.LAYOUT):
             notes.append("Abilities and attacks left off")
-    return tcg.card(card_id).get("name", card_id), notes + edit.changes(original, card)
+    printed = dict(original, logo=True) if "logo" in original else original     # the print carries its logo
+    if original.get("scratch"):                # no print: what it says is all typed in the editor
+        return card["name"], ["Made from scratch: own picture on the Scarlet & Violet Trainer frame"] + [
+            c for c in edit.changes(printed, card) if not c.startswith("Picture ")]
+    return tcg.card(card_id).get("name", card_id), notes + edit.changes(printed, card)
 
 
 def changelog(items, title=""):
@@ -362,13 +785,35 @@ def changelog(items, title=""):
 
 
 def original_png(card_id):
+    """The printed card as a PNG. Kept while its scan file stays as it is: the page asks for it again at each look
+    at the printed card, and making it waits its turn among the renders. A card made from scratch: its picture."""
+    if scratch.is_scratch(card_id):
+        if not scratch.has_image(card_id):
+            raise UserError(f"{card_id}: its picture is not on this server")
+        return scratch.original_png(card_id)
     if not edit.valid_card_id(card_id):
         raise UserError(f"{card_id!r} is not a TCGdex card id")
+    scan = cache.where("scans", f"{card_id}.png")
+    held = _originals.get((card_id, cache.file_key(scan)))
+    if held is not None:
+        return held
     with _render_lock:                   # the first scan of a card is written to the cache
         try:
-            return _png(tcg.scan(card_id), "RGBA")
+            arr = tcg.printed(card_id)   # as printed (a 30th Celebration card with its logo)
         except (ValueError, cache.DownloadError) as e:
             raise UserError(str(e)) from e
+    png = _png(arr, "RGBA")
+    key = cache.file_key(scan)           # (a Japanese card, a reveal: no scan here, made each time)
+    if cache.settled(key):
+        _originals.put((card_id, key), png, len(png))
+    return png
+
+
+def render_tag(result):
+    """Names a render's answer to the page: a page that holds the answer with this tag (sent as `have`) is told it is
+    the same instead of sent it again. Carries BOOT: a server started again (other code) gives every answer anew."""
+    png, _, _, made = result
+    return f"{BOOT}-{hashlib.sha1(png).hexdigest()[:16]}-{made[3] if made else ''}"
 
 
 def holo_json(made):
@@ -435,6 +880,28 @@ def foil_texture(name):
     raise LookupError(f"{name}: not in the extract")
 
 
+def _etag(body):
+    """An etag for bytes sent: their digest (a megabyte takes a millisecond)."""
+    return hashlib.blake2b(body, digest_size=12).hexdigest()
+
+
+def _this_run(url):
+    """Whether the address carries this run's BOOT (?v=...): its answer can be kept for good."""
+    return (parse_qs(url.query).get("v") or [""])[0] == BOOT
+
+
+def newest_render(client, seq):
+    """Notes that the page `client` asked for its render number `seq` -> stale(): whether it has asked for a newer
+    one since (render then leaves this one unmade). None for a request that does not say (it is always made)."""
+    if not isinstance(client, str) or not 1 <= len(client) <= 80 or not isinstance(seq, int) or isinstance(seq, bool):
+        return None
+    with _reads_lock:
+        if len(_latest_render) > 2000:
+            _latest_render.clear()
+        _latest_render[client] = max(seq, _latest_render.get(client, seq))
+    return lambda: _latest_render.get(client, seq) > seq
+
+
 def static_file(rel):
     """-> (bytes, content type) of a file under static/ (the page's scripts: three.js, the foil preview)."""
     path = (STATIC / rel).resolve()
@@ -443,8 +910,15 @@ def static_file(rel):
     return path.read_bytes(), STATIC_TYPES[path.suffix]
 
 
+@functools.lru_cache(maxsize=64)
 def icon_png(type_name):
-    if type_name not in edit.ENERGY:
+    """The icon of an energy type, or of a hybrid cost ("Fire|Water": the two cut along the 45° line, hybrid.py)."""
+    if hybrid.is_hybrid(type_name):
+        try:
+            hybrid.check(type_name, edit.ENERGY, "icon")
+        except ValueError as e:
+            raise UserError(str(e)) from e
+    elif type_name not in edit.ENERGY:
         raise UserError(f"unknown energy type {type_name!r}")
     (crop, alpha, *_), _ = meframe.icon(type_name)
     rgba = np.dstack([np.clip(crop, 0, 255), alpha * 255]).astype(np.uint8)
@@ -495,7 +969,7 @@ def _set_entry(cid, name, supertype):
     elif modern.is_modern(cid):
         entry["layout"] = "modern"
     else:
-        entry["layout"] = "ex" if str(name).endswith(" V") else "me"
+        entry["layout"] = _pokemon_layout(name)
     return entry
 
 
@@ -509,6 +983,8 @@ def _current_entries(cards):
                 c = _set_entry(c["id"], c.get("name", ""), tcg.card(c["id"]).get("category"))
             except (ValueError, cache.DownloadError):
                 pass
+        elif isinstance(c, dict) and c.get("layout") == "ex" and gx.SUFFIX.search(str(c.get("name", ""))):
+            c = {k: v for k, v in c.items() if k != "gx"} | {"layout": "gx"}   # saved when GX cards became ex
         elif isinstance(c, dict) and c.get("layout") == "trainer" and ("gen9" not in c or "ace" not in c):
             c = {**c, "gen9": modern.is_modern(c.get("id")), "ace": _is_ace(c.get("id"))}
         out.append(c)
@@ -551,12 +1027,18 @@ def _sim_root():
     return root
 
 
+def _force(value):
+    """The request's force: True (render every card again), export.EX_AGAIN (every ex card), export.V_AGAIN (every
+    Pokemon V kept a V) or False."""
+    return value if value in (export.EX_AGAIN, export.V_AGAIN) else bool(value)
+
+
 def _write_set(items, title, code, root, force, progress=None, cancelled=None):
     """export.write_set_dir into `root`; the caller holds _push_lock."""
     try:
         return export.write_set_dir(items, title, code, root, read=read, render=render, apply=edit.apply,
-                                    changelog=changelog, force=bool(force), progress=progress, cancelled=cancelled,
-                                    is_ace=_is_ace)
+                                    changelog=changelog, force=_force(force), progress=progress, cancelled=cancelled,
+                                    is_ace=_is_ace, order=saved_order(export.set_id_for(code)))
     except ValueError as e:
         raise UserError(str(e)) from e
 
@@ -675,8 +1157,95 @@ def drops_for(kind, items, code, set_id):
             "message": " ".join(lines)}
 
 
+# ---------------------------------------------------------------- the simulator's rules engine (engine.py)
+def engine_check(items):
+    """Whether the simulator's engine runs the cards' text (engine.check_items) -> the check, for the page."""
+    try:
+        return engine.public(engine.check_items(items, read=read, apply=edit.apply))
+    except engine.EngineError as e:
+        raise UserError(str(e)) from e
+
+
+def engine_fix(items, origin="the editor"):
+    """An engine job for what the check of items finds to test -> its view, or {none: true, check} when nothing is."""
+    try:
+        result = engine.check_items(items, read=read, apply=edit.apply)
+        if not result["toTest"]:
+            return {"none": True, "check": engine.public(result)}
+        return engine.start_fix(result["cards"], origin=origin)
+    except engine.EngineError as e:
+        raise UserError(str(e)) from e
+
+
+def engine_job(job_id, after):
+    try:
+        after = int(after or 0)
+    except ValueError:
+        after = 0
+    return engine.job_view(job_id or None, after) or {"none": True}
+
+
+def cancel_engine_job(job_id):
+    if not isinstance(job_id, str) or not job_id:
+        raise UserError("job: the id of an engine job")
+    return engine.cancel(job_id)
+
+
+def say_to_engine_job(job_id, text):
+    if not isinstance(job_id, str) or not job_id:
+        raise UserError("job: the id of an engine job")
+    if not isinstance(text, str):
+        raise UserError("text: the message")
+    try:
+        return engine.say(job_id, text)
+    except engine.EngineError as e:
+        raise UserError(str(e)) from e
+
+
+def hold_engine_job(job_id, on):
+    if not isinstance(job_id, str) or not job_id:
+        raise UserError("job: the id of an engine job")
+    return engine.hold(job_id, bool(on))
+
+
+def _rules_by_id(set_dir):
+    """{card id: its text as the engine reads it (engine.rules_of)} of the set already in set_dir."""
+    data = export._set_json(set_dir)
+    return {rec.get("id"): engine.rules_of(rec) for rec in (data["cards"] if data else []) if isinstance(rec, dict)}
+
+
+def _engine_after_push(job, set_dir, before, start_fix):
+    """The cards of a push whose text is new (not the text the set held before) checked in the engine, and an engine
+    job started for what is to test when start_fix -> {checked, toTest, cards: [{id, name, parts: [line]}], job,
+    engine, error}. Never fails the push."""
+    try:
+        data = export._set_json(set_dir)
+        new = [rec for rec in (data["cards"] if data else [])
+               if isinstance(rec, dict) and engine.rules_of(rec) != before.get(rec.get("id"))]
+        out = {"checked": len(new), "toTest": 0, "cards": [], "job": None, "engine": None, "error": None}
+        if not new or not engine.available()["check"]:
+            return out
+        job.update(phase="engine", done=0, total=len(new), current="")
+        result = engine.check_set_records(new, read=read)
+        out.update(toTest=result["toTest"], engine=result["engine"],
+                   cards=[{"id": c["id"], "source": c.get("source"), "name": c["name"],
+                           "parts": [engine.describe(p) for p in c["parts"] if p["test"]]}
+                          for c in result["cards"] if c.get("toTest")])
+        if result["toTest"] and start_fix and engine.available()["fix"]:
+            what = "publish" if job["kind"] == "publish" else "send"
+            out["job"] = engine.start_fix(result["cards"], origin=f"the {what} of {job['code']}")["id"]
+        return out
+    except Exception as e:                       # noqa: BLE001 - the push is done; the page shows why the check is not
+        return {"checked": 0, "toTest": 0, "cards": [], "job": None, "engine": None, "error": f"{e}"}
+
+
 def _running_set_job():
     return next((j for j in _set_jobs.values() if j["state"] == "running"), None)
+
+
+def _set_job_mark(job):
+    """Changes whenever the job's progress does (what the page shows of it but the time gone by)."""
+    return f"{job['state']}-{job['phase']}-{job['done']}-{job['total']}-{job['cancel']}-{job['current']}"
 
 
 def _set_job_view(job):
@@ -684,14 +1253,15 @@ def _set_job_view(job):
     return {"id": job["id"], "kind": job["kind"], "code": job["code"], "setId": job["setId"], "state": job["state"],
             "phase": job["phase"], "done": job["done"], "total": job["total"], "current": job["current"],
             "elapsed": int(end - job["started"]), "cancelling": job["cancel"], "result": job["result"],
-            "error": job["error"], "pushed": job["pushed"]}
+            "error": job["error"], "pushed": job["pushed"], "engine": job.get("engine"), "mark": _set_job_mark(job)}
 
 
-def start_set_job(kind, items, title, code, force=False, allow_shrink=False):
+def start_set_job(kind, items, title, code, force=False, allow_shrink=False, engine_fix=False):
     """Send (kind "push": export.write_set_dir into the simulator's folder, which the running simulator reloads) or
     publish (kind "publish": that, then the simulator's publish script uploads the set to the site's bucket) in the
     background: a first render takes 10-20 s a card, an upload minutes, and tunnels cut a request at ~100 s, so the
-    page polls set_job_progress. Only cards changed since the last send are rendered (all of them with force). A
+    page polls set_job_progress. Only cards changed since the last send are rendered (all of them with force, every ex
+    card with force "ex"). A
     set that would lose cards is refused (DropsCards) unless allow_shrink. A job already running for the same set and
     kind is joined, not started again; another set's is a UserError: one write into the folder at a time. -> its
     progress"""
@@ -738,7 +1308,8 @@ def start_set_job(kind, items, title, code, force=False, allow_shrink=False):
             return _joined_or_refused(running, kind, set_id)
         job = {"id": secrets.token_hex(8), "kind": kind, "code": code, "setId": set_id, "state": "running",
                "phase": "rendering", "done": 0, "total": len(items), "current": "", "started": time.time(),
-               "ended": None, "cancel": False, "result": None, "error": None, "pushed": None}
+               "ended": None, "cancel": False, "result": None, "error": None, "pushed": None, "engine": None,
+               "engineFix": bool(engine_fix)}
         _set_jobs[job["id"]] = job
         while len(_set_jobs) > SET_JOB_KEEP:
             _set_jobs.popitem(last=False)
@@ -766,6 +1337,7 @@ def _run_set_job(job, items, title, code, force, plan):
         job.update(phase=phase, done=done, total=total, current=current)
     try:
         with _push_lock:
+            before = _rules_by_id(root / job["setId"])
             pushed = _write_set(items, title, code, root, force, progress, cancelled)
             job["pushed"] = pushed
             if job["kind"] == "publish":
@@ -776,6 +1348,9 @@ def _run_set_job(job, items, title, code, force, plan):
                 job["result"] = {**pushed, "published": report}
             else:
                 job["result"] = pushed
+        # Cards whose text is new to the set: checked in the simulator's engine, and taught to it (engine.py) when
+        # the page asked for that (an explicit send or publish, not "Keep ptcg-sim in sync").
+        job["engine"] = _engine_after_push(job, root / job["setId"], before, job.get("engineFix"))
         job["state"] = "done"
     except export.Cancelled:
         job["state"] = "cancelled"
@@ -789,11 +1364,17 @@ def _run_set_job(job, items, title, code, force, plan):
         job["ended"] = time.time()
 
 
-def set_job_progress(job_id):
+def set_job_progress(job_id, mark=None, wait=SET_JOB_WAIT):
+    """The job's progress. mark: the mark of the progress the page has: the answer waits (up to `wait` s) until the
+    job has moved on from it, so the page hears of each step, and of the end, as it happens, without asking over and
+    over."""
     with _set_jobs_lock:
         job = _set_jobs.get(job_id)
     if not job:
         raise LookupError("no such send or publish (the server restarted since?): start it again")
+    deadline = time.monotonic() + wait
+    while mark and job["state"] == "running" and _set_job_mark(job) == mark and time.monotonic() < deadline:
+        time.sleep(0.03)
     return _set_job_view(job)
 
 
@@ -808,6 +1389,202 @@ def cancel_set_job(job_id):
         if job["state"] == "running":
             job["cancel"] = True
     return _set_job_view(job)
+
+
+# ---------------------------------------------------------------- a set's own order, arranged by hand
+# A set lists its cards in display order (export.display_order) until its order is arranged by hand: that order is
+# kept here (by export.order_key, so it holds when cards take other numbers) and every later send or publish follows
+# it; a card added since lands where display order puts it.
+SET_IMAGE = re.compile(r"(custom[a-z0-9]{2,5})/(\d{3,4})\.webp")
+
+
+def _order_file(set_id):
+    return cache.CACHE / "set-order" / f"{set_id}.json"
+
+
+def saved_order(set_id):
+    """The set's order as arranged by hand ([export.order_key]), or None when it follows display order."""
+    try:
+        order = json.loads(_order_file(set_id).read_text(encoding="utf-8")).get("order")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return [k for k in order if isinstance(k, str)] if isinstance(order, list) and order else None
+
+
+def _set_file(set_id):
+    """The simulator's set.json of set_id as written (its own order, not by number) -> (path, dict); LookupError."""
+    path = _sim_root() / set_id / "set.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise LookupError(f"no set {set_id} in ptcg-sim to arrange: send it first") from e
+    if not isinstance(data, dict) or not isinstance(data.get("cards"), list):
+        raise LookupError(f"{path} has no cards")
+    return path, data
+
+
+def _code_to_id(code):
+    try:
+        return export.set_id_for(code)
+    except ValueError as e:
+        raise UserError(str(e)) from e
+
+
+def _order_kind(rec):
+    if rec.get("category") == "Pokemon":
+        return (rec.get("types") or [""])[0]
+    return rec.get("trainerType") or rec.get("energyType") or rec.get("category") or ""
+
+
+def _projects_by_card():
+    """{card id: [names of the saved projects that list it]}, the newest saved first."""
+    out = {}
+    for listed in list_projects()["projects"]:
+        try:
+            data = load_project(listed["name"]).get("data") or {}
+        except (UserError, OSError, ValueError):
+            continue
+        for c in data.get("cards") or []:
+            if isinstance(c, dict) and isinstance(c.get("id"), str) and listed["name"] not in out.get(c["id"], ()):
+                out.setdefault(c["id"], []).append(listed["name"])
+    return out
+
+
+def set_order_view(code):
+    """The cards of the set in ptcg-sim, in the order it lists them, for arranging -> {setId, code, title, manual,
+    cards: [{key, localId, name, category, kind, projects: [the saved projects that list it]}], standard: [key]}."""
+    set_id = _code_to_id(code)
+    _, data = _set_file(set_id)
+    cards = [rec for rec in data["cards"] if isinstance(rec, dict)]
+    projects = _projects_by_card()
+    return {"setId": set_id, "code": code, "title": data.get("name") or code, "manual": saved_order(set_id) is not None,
+            "cards": [{"key": export.order_key(rec), "localId": str(rec.get("localId") or ""), "name": rec.get("name"),
+                       "category": rec.get("category"), "kind": _order_kind(rec),
+                       "projects": projects.get(export._source_of(rec), [])} for rec in cards],
+            "standard": [export.order_key(rec) for rec in export.display_order(cards, _is_ace)]}
+
+
+def _drop_from_projects(ids):
+    """The cards `ids` taken out of every saved project that lists them, with their edits and options (as the page's
+    Remove takes them), so no later push puts them back in the set; each project keeps the version before in its
+    history. Pages with the project open follow at once. -> [{name, cards: n}]"""
+    gone, out = set(ids), []
+    for listed in list_projects()["projects"]:
+        try:
+            data = load_project(listed["name"]).get("data") or {}
+        except (UserError, OSError, ValueError):
+            continue
+        hit = [c["id"] for c in data.get("cards") or [] if isinstance(c, dict) and c.get("id") in gone]
+        if not hit:
+            continue
+        with _project_lock:
+            _keep_version(project_file(listed["name"]), always=True)
+        patch_project(listed["name"], {"cards": {"removed": hit}, "edits": dict.fromkeys(hit),
+                                       "options": dict.fromkeys(hit)})
+        out.append({"name": listed["name"], "cards": len(hit)})
+    return out
+
+
+def save_set_order(code, order, publish=False, removed=None):
+    """Keep `order` ([key], or None: back to display order) as the set's own order and list the simulator's set.json
+    in it at once (only the order of its cards changes); with publish, upload the set to the site too (a job, as
+    start_set_job's). removed: [key] of cards taken out of the set first (export.remove_cards: their numbers are left
+    empty) and out of every saved project that lists them (_drop_from_projects), so a later push does not put them
+    back. -> {setId, manual, changed, removed: [{key, name, localId}], projects: [{name, cards}], job}."""
+    set_id = _code_to_id(code)
+    if order is not None and not (isinstance(order, list) and all(isinstance(k, str) for k in order)):
+        raise UserError("order: a list of card keys, or null for the standard order")
+    if removed is not None and not (isinstance(removed, list) and all(isinstance(k, str) for k in removed)):
+        raise UserError("removed: a list of card keys")
+    removed = list(dict.fromkeys(removed or []))
+    if order and removed:
+        order = [k for k in order if k not in set(removed)]
+    tools = _publish_tools() if publish else None
+    with _set_jobs_lock:
+        if _running_set_job():
+            raise UserError("a send or publish is running: arrange the set when it is over")
+    with _push_lock:
+        path, data = _set_file(set_id)
+        gone = []
+        if removed:
+            try:
+                gone = export.remove_cards(path.parent, removed)
+            except ValueError as e:
+                raise UserError(str(e)) from e
+            path, data = _set_file(set_id)
+        file = _order_file(set_id)
+        if order:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(json.dumps({"order": order, "saved": datetime.datetime.now().isoformat(timespec="seconds")},
+                                       indent=1), encoding="utf-8")
+        else:
+            file.unlink(missing_ok=True)
+        cards = [rec for rec in data["cards"] if isinstance(rec, dict)]
+        listed = export.arranged(cards, saved_order(set_id), _is_ace)
+        changed = [r.get("id") for r in listed] != [r.get("id") for r in cards]
+        if changed:
+            export._write_if_changed(path, json.dumps({**data, "cards": listed}, indent=1, ensure_ascii=False).encode())
+    projects = _drop_from_projects([s for s in map(export._source_of, gone) if s])
+    job = _start_upload_job(code, set_id, len(listed), tools) if publish else None
+    return {"setId": set_id, "manual": saved_order(set_id) is not None, "changed": changed or bool(gone),
+            "removed": [{"key": export.order_key(r), "name": r.get("name"), "localId": r.get("localId")} for r in gone],
+            "projects": projects, "job": job}
+
+
+def _publish_tools():
+    """(checkout, node, remote) a publish needs; UserError when one is missing."""
+    remote = site_remote()
+    if remote is None:
+        raise UserError("set CUSTOM_SETS_R2_REMOTE to the site's bucket (e.g. r2:ptcg-foil/custom-sets) to publish")
+    checkout = sim_checkout()
+    if checkout is None:
+        raise UserError("no ptcg-sim checkout with scripts/custom-sets/publish.mjs: set SVRESTYLE_PTCG_SIM to it")
+    node = shutil.which("node")
+    if node is None:
+        raise UserError("node not found on PATH: the publish script runs on Node.js")
+    return checkout, node, remote
+
+
+def _start_upload_job(code, set_id, cards, tools):
+    """A publish job that renders nothing: the set in ptcg-sim as it is, uploaded to the site's bucket."""
+    checkout, node, remote = tools
+    with _set_jobs_lock:
+        running = _running_set_job()
+        if running:
+            return _joined_or_refused(running, "publish", set_id)
+        job = {"id": secrets.token_hex(8), "kind": "publish", "code": code, "setId": set_id, "state": "running",
+               "phase": "uploading", "done": 0, "total": 0, "current": "", "started": time.time(), "ended": None,
+               "cancel": False, "result": None, "error": None, "engine": None, "engineFix": False,
+               "pushed": {"setId": set_id, "rendered": 0, "reused": cards, "written": [], "unchanged": 0, "removed": []}}
+        _set_jobs[job["id"]] = job
+        while len(_set_jobs) > SET_JOB_KEEP:
+            _set_jobs.popitem(last=False)
+
+    def run():
+        try:
+            with _push_lock:
+                report = _run_publish(node, checkout, set_id, remote, lambda: job["cancel"])
+            job["result"], job["state"] = {**job["pushed"], "published": report}, "done"
+        except export.Cancelled:
+            job["state"] = "cancelled"
+        except (Exception, SystemExit) as e:                                # noqa: BLE001 - the page shows it
+            job["error"], job["state"] = str(e) if isinstance(e, PublishError) else f"{type(e).__name__}: {e}", "failed"
+        finally:
+            job["ended"] = time.time()
+    threading.Thread(target=run, daemon=True).start()
+    return _set_job_view(job)
+
+
+def set_image(path):
+    """A card's small image in the simulator's set (path "<set id>/<number>.webp") -> bytes; LookupError."""
+    m = SET_IMAGE.fullmatch(path)
+    root = sim_sets_dir()
+    if not m or root is None:
+        raise LookupError("no such card image")
+    try:
+        return (root / m.group(1) / m.group(2) / "low.webp").read_bytes()
+    except OSError as e:
+        raise LookupError("no such card image") from e
 
 
 def zip_renders(items, title=""):
@@ -1294,6 +2071,8 @@ MULTI_PRIZE = (" ex", " EX", " GX", " V", " VMAX", " VSTAR")   # name endings of
 def takes_reverse(card_id):
     """Whether a card always gets the Gen 8 reverse holo (foil.gen8_plate): a 1-prize Pokemon, a Trainer but an ACE
     SPEC card (its own foil). Energy and multi-prize Pokemon keep the holofoil switch's choice."""
+    if scratch.is_scratch(card_id):             # a Trainer, never an ACE SPEC one
+        return True
     try:
         layout = layout_of(card_id)
         name = tcg.card(card_id).get("name") or ""
@@ -1331,8 +2110,13 @@ def _push_changes(original, after, layout, old, new, stale=False):
         before = edit.apply(original, old["edits"]) if old.get("edits") else original
     except ValueError:                                   # edits this version no longer takes
         before = original
-    lines = edit.changes(before, after)
-    if layout == "ex" and (old.get("style") or "hybrid") != new["style"]:
+    if "logo" in before and "logo" not in (old.get("edits") or {}):
+        before = dict(before, logo=True)                 # pushed before the 30th Celebration logo came off: with it
+    if edit.is_v_print(before) != edit.is_v_print(after):     # a V's switch turned: the card is set again whole
+        lines = [LAYOUT_NOTES[vedit.LAYOUT] if edit.is_v_print(after) else LAYOUT_NOTES["ex"]]
+    else:
+        lines = edit.changes(before, after)
+    if layout in ("ex", "xymega") and (old.get("style") or "hybrid") != new["style"]:
         lines.append(f"Style: {old.get('style') or 'hybrid'} → {new['style']}")
     if bool(old.get("attacks", True)) != new["attacks"]:
         lines.append("Abilities and attacks: " + ("shown" if new["attacks"] else "left off"))
@@ -1483,13 +2267,24 @@ class Handler(BaseHTTPRequestHandler):
         if args and str(args[1]).startswith(("4", "5")):
             super().log_message(fmt, *args)
 
-    def _send(self, status, body, ctype):
-        self.send_response(status)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+    def _send(self, status, body, ctype, etag=None, forever=False):
+        """etag: names these bytes (a digest of them): the browser keeps them and asks with the name it holds
+        (If-None-Match), and is told they are the same (304) instead of sent them again. forever: the address names
+        the bytes (it carries BOOT, or a render's token): the browser never asks again. Anything else is not kept
+        (no-store): it is the answer of the moment."""
+        tag = f'"{etag}"' if etag else None
+        held = [t.strip().removeprefix("W/") for t in (self.headers.get("If-None-Match") or "").split(",")]
+        same = bool(tag) and status == HTTPStatus.OK and tag in held
+        self.send_response(HTTPStatus.NOT_MODIFIED if same else status)
+        if not same:
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", FOREVER if forever else "no-cache" if tag else "no-store")
+        if tag:
+            self.send_header("ETag", tag)
         self.end_headers()
-        self.wfile.write(body)
+        if not same:
+            self.wfile.write(body)
 
     def _file(self, path, filename):
         """Send a (large) file in chunks, as a download."""
@@ -1550,6 +2345,12 @@ class Handler(BaseHTTPRequestHandler):
         is known."""
         return self._trusted() and sim_sets_dir() is not None
 
+    def _engine_meta(self):
+        """/api/meta's engine: {check, fix, why}. Anyone may check a card; an engine session (it lands on the
+        simulator's main) is only for a trusted request."""
+        state = engine.available()
+        return {**state, "fix": state["fix"] and self._trusted()}
+
     def _can_publish(self):
         """/api/publish-set: as push-set, and the bucket remote and the simulator's publish script are known."""
         return self._can_push() and site_remote() is not None and sim_checkout() is not None
@@ -1571,7 +2372,8 @@ class Handler(BaseHTTPRequestHandler):
 
         def go():
             if url.path in ("/", "/index.html"):
-                self._send(HTTPStatus.OK, PAGE.read_bytes(), "text/html; charset=utf-8")
+                page = PAGE.read_bytes()
+                self._send(HTTPStatus.OK, page, "text/html; charset=utf-8", _etag(page))
             elif url.path == "/api/meta":
                 self._json({"energy": list(edit.ENERGY), "styles": list(STYLES), "ptcgSim": self._can_push(),
                             "ptcgSite": self._can_publish(),
@@ -1580,7 +2382,8 @@ class Handler(BaseHTTPRequestHandler):
                             "limits": {"abilities": edit.MAX_ABILITIES, "attacks": edit.MAX_ATTACKS,
                                        "cost": edit.MAX_COST, "retreat": edit.MAX_RETREAT},
                             "weakness": list(edit.WEAKNESS_VALUES), "resistance": list(edit.RESISTANCE_VALUES),
-                            "foil": bool(tcg.TCGLIVE)})
+                            "foil": bool(tcg.TCGLIVE), "engine": self._engine_meta(), "boot": BOOT,
+                            "ahead": True, "setRemove": True})
             elif url.path == "/api/find/options":
                 self._json(find_options())
             elif url.path == "/api/card":
@@ -1588,9 +2391,17 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/projects":
                 name = (parse_qs(url.query).get("name") or [None])[0]
                 self._json(load_project(name) if name is not None else list_projects())
+            elif url.path.startswith("/api/set-image/"):
+                img = set_image(url.path[len("/api/set-image/"):])
+                self._send(HTTPStatus.OK, img, "image/webp", _etag(img))
             elif url.path == "/api/set-job":
                 if not self._refused("Following a send or publish"):
-                    self._json(set_job_progress((parse_qs(url.query).get("job") or [""])[0]))
+                    q = parse_qs(url.query)
+                    self._json(set_job_progress((q.get("job") or [""])[0], (q.get("mark") or [None])[0]))
+            elif url.path == "/api/engine-job":
+                if not self._refused("Following an engine session"):
+                    q = parse_qs(url.query)
+                    self._json(engine_job((q.get("job") or [""])[0], (q.get("after") or ["0"])[0]))
             elif url.path == "/api/projects/merged":
                 self._json(merged_progress((parse_qs(url.query).get("job") or [""])[0]))
             elif url.path == "/api/projects/merged/file":
@@ -1604,20 +2415,24 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/projects/trash":
                 self._json(list_trash())
             elif url.path.startswith("/api/original/") and url.path.endswith(".png"):
-                self._send(HTTPStatus.OK, original_png(url.path[len("/api/original/"):-4]), "image/png")
+                png = original_png(url.path[len("/api/original/"):-4])
+                self._send(HTTPStatus.OK, png, "image/png", _etag(png))
             elif url.path.startswith("/api/icon/") and url.path.endswith(".png"):
-                self._send(HTTPStatus.OK, icon_png(url.path[len("/api/icon/"):-4]), "image/png")
-            elif url.path.startswith("/api/foil/file/"):
+                png = icon_png(unquote(url.path[len("/api/icon/"):-4]))
+                self._send(HTTPStatus.OK, png, "image/png", _etag(png), forever=_this_run(url))
+            elif url.path.startswith("/api/foil/file/"):         # the token is the render's, of this run: for good
                 token, _, name = url.path[len("/api/foil/file/"):].partition("/")
-                self._send(HTTPStatus.OK, foil_file(token, name), "image/png")
+                self._send(HTTPStatus.OK, foil_file(token, name), "image/png", forever=True)
             elif url.path == "/api/foil/shaders.json":
-                self._send(HTTPStatus.OK, foil_shaders(), "application/json")
+                self._send(HTTPStatus.OK, foil_shaders(), "application/json", _etag(foil_shaders()))
             elif url.path == "/api/foil/materials.json":
-                self._send(HTTPStatus.OK, foil_materials(), "application/json")
+                self._send(HTTPStatus.OK, foil_materials(), "application/json", _etag(foil_materials()))
             elif url.path.startswith("/api/foil/tex/") and url.path.endswith(".png"):
-                self._send(HTTPStatus.OK, *foil_texture(url.path[len("/api/foil/tex/"):-4]))
+                body, ctype = foil_texture(url.path[len("/api/foil/tex/"):-4])
+                self._send(HTTPStatus.OK, body, ctype, _etag(body))
             elif url.path.startswith("/static/"):
-                self._send(HTTPStatus.OK, *static_file(url.path[len("/static/"):]))
+                body, ctype = static_file(url.path[len("/static/"):])
+                self._send(HTTPStatus.OK, body, ctype, _etag(body), forever=_this_run(url))
             else:
                 self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
         self._guard(go)
@@ -1628,14 +2443,48 @@ class Handler(BaseHTTPRequestHandler):
         def go():
             body = self._body()
             if url.path == "/api/render":
-                png, notes, layout, made = render(body.get("id"), body.get("edits"), body.get("style", "hybrid"),
-                                                  body.get("attacks", True), bool(body.get("foil")))
-                out = {"png": base64.b64encode(png).decode(), "warnings": notes, "layout": layout,
+                if body.get("hold") is True:                 # somebody is at work on the page: nothing set ahead
+                    hold_ahead()
+                    self._json({"held": True})
+                    return
+                stale = newest_render(body.get("client"), body.get("seq"))
+                more = {"stale": stale} if stale else {}
+                asked = (body.get("id"), body.get("edits"), body.get("style", "hybrid"), body.get("attacks", True))
+                holo, pending = bool(body.get("foil")), False
+                try:
+                    if body.get("ahead") is True:            # set ahead: nobody waits, and nothing is sent back
+                        render(*asked, holo, ahead=True, **more)
+                        self._json({"ahead": True})
+                        return
+                    if holo and body.get("staged") is True:  # the card first, when its holofoil needs a fill
+                        try:
+                            with _deferring():
+                                result = render(*asked, True, **more)
+                        except FillNeeded:
+                            result, pending = render(*asked, False, **more), True
+                    else:
+                        result = render(*asked, holo, **more)
+                except Superseded as e:
+                    self._json({"error": str(e), "superseded": True}, HTTPStatus.CONFLICT)
+                    return
+                except GaveWay as e:
+                    self._json({"error": str(e), "gaveWay": True}, HTTPStatus.CONFLICT)
+                    return
+                png, notes, layout, made = result
+                tag = render_tag(result)
+                if body.get("have") == tag:                  # the page holds this answer: not sent again
+                    self._json({"same": True, "tag": tag})
+                    return
+                out = {"png": base64.b64encode(png).decode(), "warnings": notes, "layout": layout, "tag": tag,
                        "changes": card_changes(body.get("id"), body.get("edits"), body.get("style", "hybrid"),
                                                body.get("attacks", True))[1]}
                 if made:
                     out["foil"] = holo_json(made)
+                if pending:                                  # the page asks again, without `staged`, for the holofoil
+                    out["foilPending"] = True
                 self._json(out)
+            elif url.path == "/api/scratch":
+                self._json(new_scratch(body))
             elif url.path == "/api/find":
                 self._json(find_cards(body))
             elif url.path == "/api/follow":
@@ -1658,12 +2507,34 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 try:
                     self._json(start_set_job(kind, body.get("items"), body.get("title", ""), body.get("code"),
-                                             body.get("force"), body.get("allowShrink") is True))
+                                             body.get("force"), body.get("allowShrink") is True,
+                                             body.get("engineFix") is True))
                 except DropsCards as e:
                     self._json({"error": str(e), "drops": e.info}, HTTPStatus.CONFLICT)
             elif url.path == "/api/set-job/cancel":
                 if not self._refused("Cancelling a send or publish"):
                     self._json(cancel_set_job(body.get("job")))
+            elif url.path == "/api/engine-check":
+                self._json(engine_check(body.get("items")))
+            elif url.path == "/api/engine-fix":
+                if not self._refused("Teaching the engine"):
+                    self._json(engine_fix(body.get("items")))
+            elif url.path == "/api/engine-job/cancel":
+                if not self._refused("Cancelling an engine session"):
+                    self._json(cancel_engine_job(body.get("job")))
+            elif url.path == "/api/engine-job/say":
+                if not self._refused("Talking to an engine session"):
+                    self._json(say_to_engine_job(body.get("job"), body.get("text")))
+            elif url.path == "/api/engine-job/hold":
+                if not self._refused("Holding an engine session"):
+                    self._json(hold_engine_job(body.get("job"), body.get("hold")))
+            elif url.path == "/api/set-order":
+                if not self._refused("Arranging a set"):
+                    self._json(set_order_view(body.get("code")))
+            elif url.path == "/api/set-order/save":
+                if not self._refused("Arranging a set"):
+                    self._json(save_set_order(body.get("code"), body.get("order"), body.get("publish") is True,
+                                              body.get("removed")))
             elif url.path == "/api/push-plan":
                 if not self._refused("Push all"):
                     self._json(push_all_plan(body.get("code")))
@@ -1695,10 +2566,31 @@ def make_server(port=8765):
     return ThreadingHTTPServer(("127.0.0.1", port), Handler)
 
 
+def warm_ahead():
+    """Make ahead, in the background, what the Black White Rares' first edits would wait for (bwr.warm, one print at
+    a time under the render lock); with the TCG Live extract only (their scans come from it)."""
+    if tcg.TCGLIVE:
+        threading.Thread(target=bwr.warm, kwargs={"lock": _render_lock}, name="bwr-warm", daemon=True).start()
+
+
+def load_ahead():
+    """What the first render of a run of the editor would wait for, loaded in a thread of its own when it starts
+    (serve): torch and LaMa's model, run in (inpaint.preload: 3 s the first fill would take on top of its own 2), and
+    UnityPy (1 s at the first scan read from the extract)."""
+    inpaint.preload()
+    if tcg.TCGLIVE:
+        try:
+            importlib.import_module("UnityPy")
+        except ImportError:
+            pass
+
+
 def serve(port=8765, open_browser=True):
     server = make_server(port)
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"svrestyle GUI at {url}  (Ctrl+C to stop)")
+    warm_ahead()
+    threading.Thread(target=load_ahead, name="load-ahead", daemon=True).start()
     if open_browser:
         threading.Timer(0.5, webbrowser.open, (url,)).start()
     try:

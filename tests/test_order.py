@@ -98,15 +98,15 @@ class PokemonOrder(unittest.TestCase):
         self.assertEqual([r["name"] for r in export.display_order(cards)],
                          ["Drilbur", "Excadrill", "Hippopotas", "Hippowdon", "Zubat", "Golbat", "Crobat ex"])
 
-    def test_the_rookidee_line_is_listed_with_metal(self):
+    def test_each_card_of_a_line_sits_in_its_own_types_section(self):
         cards = [rec(1, "Rookidee", "Pokemon", types=["Colorless"], stage="Basic"),
                  dict(rec(2, "Corviknight", "Pokemon", types=["Metal"], stage="Stage2"), evolveFrom="Corvisquire"),
                  dict(rec(3, "Corvisquire", "Pokemon", types=["Colorless"], stage="Stage1"), evolveFrom="Rookidee"),
                  rec(4, "Ditto", "Pokemon", types=["Colorless"], stage="Basic"), rec(5, "Aron", "Pokemon", types=["Metal"], stage="Basic")]
         self.assertEqual([r["name"] for r in export.display_order(cards)],
-                         ["Ditto", "Aron", "Rookidee", "Corvisquire", "Corviknight"])
+                         ["Ditto", "Rookidee", "Corvisquire", "Aron", "Corviknight"])
 
-    def test_a_basic_nothing_evolves_from_keeps_its_own_type(self):
+    def test_a_basic_keeps_its_own_type(self):
         cards = [rec(1, "Kartana", "Pokemon", types=["Grass"], stage="Basic"),
                  rec(2, "Kartana", "Pokemon", types=["Metal"], stage="Basic"),
                  rec(3, "Aron", "Pokemon", types=["Metal"], stage="Basic")]
@@ -120,7 +120,36 @@ class PokemonOrder(unittest.TestCase):
                  dict(rec(4, "Gallade", "Pokemon", types=["Fighting"], stage="Stage2"), evolveFrom="Kirlia"),
                  dict(rec(5, "Gardevoir", "Pokemon", types=["Psychic"], stage="Stage2"), evolveFrom="Kirlia")]
         self.assertEqual([r["name"] for r in export.display_order(cards)],
-                         ["Ralts", "Kirlia", "Gallade", "Gallade ex", "Gardevoir"])
+                         ["Gallade", "Gallade ex", "Ralts", "Kirlia", "Gardevoir"])
+
+    def test_same_named_cards_of_another_type_keep_their_own_line(self):
+        def evo(number, name, stage, types, frm=None):
+            r = rec(number, name, "Pokemon", types=types, stage=stage)
+            if frm:
+                r["evolveFrom"] = frm
+            return r
+        cards = [evo(1, "Ralts", "Basic", ["Psychic"]), evo(2, "Ralts", "Basic", ["Fairy"]),
+                 evo(3, "Kirlia", "Stage1", ["Psychic"], "Ralts"), evo(4, "Kirlia", "Stage1", ["Fairy"], "Ralts"),
+                 evo(5, "Gardevoir", "Stage2", ["Psychic"], "Kirlia"), evo(6, "Gardevoir", "Stage2", ["Fairy"], "Kirlia"),
+                 evo(7, "Mega Gardevoir ex", "Stage2", ["Fairy", "Psychic"], "Gardevoir"),
+                 evo(8, "Gallade", "Stage2", ["Fighting"], "Kirlia"), evo(9, "Xerneas", "Basic", ["Fairy"]),
+                 evo(10, "Gible", "Basic", ["Dragon"]), evo(11, "Gible", "Basic", ["Fighting"]),
+                 evo(12, "Gabite", "Stage1", ["Fighting"], "Gible"), evo(13, "Gabite", "Stage1", ["Dragon"], "Gible")]
+        self.assertEqual([(r["name"], r["types"][0]) for r in export.display_order(cards)], [
+            ("Gible", "Dragon"), ("Gabite", "Dragon"),
+            ("Ralts", "Fairy"), ("Kirlia", "Fairy"), ("Gardevoir", "Fairy"), ("Mega Gardevoir ex", "Fairy"),
+            ("Xerneas", "Fairy"),
+            ("Gible", "Fighting"), ("Gabite", "Fighting"),
+            ("Gallade", "Fighting"),
+            ("Ralts", "Psychic"), ("Kirlia", "Psychic"), ("Gardevoir", "Psychic")])
+
+    def test_basic_energy_comes_before_special_energy(self):
+        cards = [dict(rec(1, "Double Colorless Energy", "Energy"), energyType="Special"),
+                 dict(rec(2, "Basic Metal Energy", "Energy"), energyType="Normal"),
+                 dict(rec(3, "Basic Fairy Energy", "Energy"), energyType="Normal"),
+                 dict(rec(4, "Wonder Energy", "Energy"), energyType="Special")]
+        self.assertEqual([r["name"] for r in export.display_order(cards)],
+                         ["Basic Metal Energy", "Basic Fairy Energy", "Double Colorless Energy", "Wonder Energy"])
 
     def test_a_record_with_no_type_or_stage_goes_after_the_others_of_its_group(self):
         cards = [rec(1, "Odd", "Pokemon"), rec(2, "Abra", "Pokemon", types=["Psychic"], stage="Stage2"),

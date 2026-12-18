@@ -12,7 +12,7 @@ import warnings
 import cv2
 import numpy as np
 
-from . import cache, compose, frame, inpaint, megarule, meframe, stage, tcg
+from . import cache, compose, dual, forms, frame, inpaint, logo30, lostzone, megarule, meframe, stage, tcg
 from . import typeset as ts
 from .imaging import dilate, fill_holes, hsv, load_rgba, luminance, save_rgba
 
@@ -66,6 +66,9 @@ def species_line(card):
     genus = next((g["genus"] for g in sp.get("genera", []) if g["language"]["name"] == "en"), "")
     region = next((REGIONAL[p] for p in REGIONAL if card["name"].startswith(p + " ")), None)
     variety = sp["varieties"][0]["pokemon"]["name"]
+    form = forms.own_form(card.get("name"), card.get("description"))      # Zygarde: the form its entry tells
+    if form:
+        variety = form.slug
     if region:
         variety = next((v["pokemon"]["name"] for v in sp["varieties"] if v["pokemon"]["name"].endswith(region)),
                        variety)
@@ -125,6 +128,8 @@ def set_code(set_id, s):
 def read_card(card_id):
     c = tcg.card(card_id)
     name = c.get("name", "")
+    if c["set"]["id"] in tcg.CLASSIC_SETS:
+        raise SystemExit(f"{card_id} is {name!r}, a Classic Collection reprint: restyle the card it reprints")
     if c.get("category") != "Pokemon" or c.get("stage") not in ("Basic", "Stage1", "Stage2") \
             or name.endswith(NOT_REGULAR):
         raise SystemExit(f"{card_id} is {name!r} ({c.get('stage')}): only regular Basic/Stage 1/Stage 2 Pokemon")
@@ -153,6 +158,8 @@ def read_card(card_id):
         "old_stage": c["stage"] != "Basic" and not card_id.startswith("me"),
         # what the old portrait box shows (stage.portrait keeps it while the card still evolves from that)
         "portrait_of": printed(c.get("evolveFrom")) if c["stage"] != "Basic" and not card_id.startswith("me") else None,
+        # the Lost Zone ribbons round the art window: kept from a Lost Zone print, offered to every card (lostzone)
+        "lost_zone": lostzone.carries(card_id),
     }
 
 
@@ -160,7 +167,7 @@ def read_card(card_id):
 def old_art(card):
     """The old card's art window (733x1024 canvas, only the window filled), with a Stage card's portrait and
     strip inpainted; cached."""
-    out = cache.path("art", f"me-{card['id']}.png")
+    out = cache.path("art", f"me-{card['id']}{logo30.tag(card['id'])}.png")
     if out.exists():
         return load_rgba(out)
     scan = tcg.scan(card["id"])
@@ -289,10 +296,15 @@ def compose_card(card_id, attacks=True, card=None):
     dict, possibly edited (default: read it)."""
     card = card or read_card(card_id)
     prof = frame.profile(card["type"])
-    canvas = meframe.template(card["type"]).copy()
+    # a dual-type card's render on one of its types (dual.renders): the frame without its icon, the pair set on it
+    canvas = dual.bare_template(card["type"]) if card.get("dual") else meframe.template(card["type"]).copy()
+    if card.get("dual"):
+        dual.draw_pair(canvas, card["dual"])
     art = old_art(card)
     x0, y0, x1, y1 = meframe.ART
     canvas[y0:y1, x0:x1, :3] = art[y0:y1, x0:x1, :3]
+    if lostzone.keeps(card):                 # the Lost Zone ribbons round the window, under all that is set after
+        lostzone.lay(canvas, "regular")
     if card["stage"]:
         stage.draw(canvas, card, stage.REGULAR, own=lambda: portrait_sprite(card))
     if card.get("mega_rule"):

@@ -3,7 +3,8 @@ game's texture layout (the 733x1024 card plus 145 px of bleed each side, tcg.BLE
 to draw them with. Needs a TCG Live extract (tcg.TCGLIVE): the masks start from the game's own plates.
 
 The foil is the target era's:
-- ex: Scarlet & Violet ex foil (SunPillar with the TEX_SouthernCross pattern, as on every SV ex in refs.TYPES).
+- ex: Mega ex's foil (SvUltra, EX_ULTRA) on the plate below; SunPillar with the TEX_SouthernCross pattern (EX_FOIL, as
+  on every SV ex in refs.TYPES) is the old default, now only a Scarlet & Violet ex's own print before it is swapped.
   Its white plate is the V card's own plate for the art (the Pokemon left out of the foil, as the game drew it),
   with what the V frame and text covered filled in, and Absol ex's plate for the SV frame; the HP, icons and text
   drawn on it are cut out (black), the ex logo is Absol's, the name takes the bar's value (as Absol's does).
@@ -30,8 +31,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import cache, compose, frame, layers, mecompose, meframe, refs, retype, stage, swsh, tcg
-from .imaging import dilate
+from . import bwr, cache, compose, dual, edit, frame, irex, layers, logo30, mecompose, medallion, meframe, refs, retype, stage, tcg
+from .imaging import dilate, hsv
 
 W, H = 733, 1024
 TEX = 1024
@@ -42,6 +43,9 @@ EX_FOIL = ("TPCi/Cards3D/HoloFoil/SunPillar", "MAT_Cards3D_SunPillar", "TEX_Sout
 ME_HOLO = ("TPCi/Cards3D/HoloFoil/SvHolo", "MAT_Cards3D_SvHolo", None)
 ME_REVERSE = ("TPCi/Cards3D/HoloFoil/FlatSilver", "MAT_Cards3D_FlatSilver", None)
 ME_ULTRA = "TPCi/Cards3D/HoloFoil/SvUltra"      # a Mega ex Double Rare's shader
+# The default for an ex Double Rare (a V or GX made ex, a Scarlet & Violet ex edited in place): Mega ex's, not SunPillar's
+# diagonal lines. Its plate is the ex card's own; the etch Mega ex prints is left out (white: nothing etched).
+EX_ULTRA = (ME_ULTRA, "MAT_Cards3D_SvUltra", None)
 NON_FOIL = "NonFoil"      # in the material name of a non-foil printing (old bundles: Standard_NonFoil_J)
 
 # Drawn kinds left out of the foil (black on the plate).
@@ -57,7 +61,7 @@ BLOCK_KINDS = {"moves": ("text", "icon", "badge", "ability_name"), "row": ("row_
 # (sv01 to sv08.5) shares; one print per kind (the plates differ only in the header's lettering and the rule pill).
 # Mega Evolution's Trainers print a plain plate. What a print cuts out of it is its footer (the illustrator, the boxes).
 TRAINER_FOIL_REFS = {"Item": "sv01-168", "Supporter": "sv01-166", "Stadium": "sv01-167", "Tool": "sv01-169"}
-TRAINER_REVERSE_CUT = ("footer",)
+TRAINER_REVERSE_CUT = ("footer", "gx_banner")      # (a Z-Crystal's GX banner, zgx.py: dark ink, no foil)
 # Gen 8 (Sword & Shield) reverse holo, the standard on every 1-prize Pokemon and every Trainer but ACE SPEC: TCG Live's
 # chevron pattern, the card's type's symbol in each tile (Trainers: Poke Balls). Per type a Basic whose plate prints
 # the pattern with the fewest marks (Ultra Ball for Trainers); its cut-outs, its weakness row and footer (from
@@ -162,9 +166,17 @@ def _manifests():
 
 
 def printings(card_id):
-    """{'base': record, 'reverse': record or None} of the card's TCG Live printing (record: MaterialManifest JSON)."""
+    """{'base': record, 'reverse': record or None} of the card's TCG Live printing (record: MaterialManifest JSON). A
+    Japanese card's are its English print's, made by japrint.printings (their plates by path: "_png")."""
     if not tcg.TCGLIVE:
         raise SystemExit("foil needs a Pokemon TCG Live extract: pass --tcglive DIR (or set SVRESTYLE_TCGLIVE)")
+    from . import japanese
+    if japanese.is_japanese(card_id):
+        from . import japrint
+        return japrint.printings(card_id)
+    from . import reveals
+    if reveals.is_card(card_id) and tcg._revealed(tcg._set_of(card_id)):   # revealed before TCG Live has it
+        return reveals.printings(card_id)
     set_id, number = tcg.tcglive_id(card_id).rsplit("_", 1)
     records = _manifests().get(f"{set_id}_en_{int(number):03d}")
     if not records:
@@ -181,6 +193,9 @@ def plate(record):
     """The record's white plate in card space: float32 733x1024, 0 (no foil) .. 255. A foil printing without a
     plate is foil all over."""
     name = record.get("_w")
+    if record.get("_png"):                       # a plate made here (japrint.printings)
+        img = Image.open(record["_png"]).convert("L").resize((TEX, TEX), Image.BICUBIC)
+        return np.asarray(img, np.float32)[:, tcg.BLEED_X:tcg.BLEED_X + W].copy()
     if not name:
         return np.full((H, W), 255, np.float32)
     png = Path(tcg.TCGLIVE, "cardart", "masks", name.split("_")[0], f"{name}.png")
@@ -195,10 +210,19 @@ def plate(record):
     return np.asarray(img, np.float32)[:, tcg.BLEED_X:tcg.BLEED_X + W].copy()
 
 
+_fills = cache.Recent(24 << 20)           # fill's last answers (plates as bytes), by plate, hole and radius
+
+
 def fill(img, where, radius=5):
     """Fill the `where` pixels of a 0..255 plate from their surroundings."""
     u8 = np.clip(img, 0, 255).astype(np.uint8)
-    return cv2.inpaint(u8, where.astype(np.uint8), radius, cv2.INPAINT_TELEA).astype(np.float32)
+    hole = where.astype(np.uint8)
+    key = cache.digest(u8, hole, radius)     # a card set again mostly fills the plate it filled before: kept
+    held = _fills.get(key)
+    if held is None:
+        held = cv2.inpaint(u8, hole, radius, cv2.INPAINT_TELEA)
+        _fills.put(key, held, held.nbytes)
+    return held.astype(np.float32)
 
 
 def fill_rows(img, where, reach=ROW_REACH):
@@ -220,6 +244,8 @@ def fill_rows(img, where, reach=ROW_REACH):
 
 
 def _plate_file(record):
+    if record.get("_png"):
+        return Path(record["_png"])
     name = record.get("_w")
     png = Path(tcg.TCGLIVE, "cardart", "masks", name.split("_")[0], f"{name}.png") if name else None
     return png if png and png.exists() else None
@@ -496,14 +522,13 @@ def ex_stage(img, drawn):
 
 # ---------------------------------------------------------------- masks per card
 def ex_plate(card_id, drawn, alpha):
-    """White plate of a V card restyled as ex (compose.compose, hybrid)."""
+    """White plate of a V or GX card restyled as ex (compose.compose, hybrid)."""
     art = plate(printings(card_id)["base"])
-    covered, _ = swsh.text_mask(tcg.scan(card_id))
-    # the art moved down with the art scan (swsh.clean)
-    d = swsh.SHIFT_DOWN
+    covered, d, top = compose.old_text_mask(card_id)
+    # the art moved down with the art scan (swsh.clean, gx.clean)
     art[d:], art[:d] = art[:-d].copy(), art[0]
     moved = np.empty_like(covered)
-    moved[d:], moved[:swsh.TOP_MASKED + d] = covered[:-d], True
+    moved[d:], moved[:top + d] = covered[:-d], True
     art = fill(art, moved)
     framed = drawn.get("frame", np.zeros((H, W), np.float32))
     out = art * (1 - framed) + ex_template() * framed
@@ -515,6 +540,8 @@ def ex_plate(card_id, drawn, alpha):
 def me_holo_plate(card_id, card, drawn, alpha):
     """SvHolo plate of a regular card restyled as Mega Evolution: the old plate's art window only."""
     old = plate(printings(card_id)["base"])
+    if logo30.carries(card_id) and not logo30.keeps(card):      # the art is made without the 30th Celebration logo
+        old = logo30.plate_off(old, card_id)
     if card.get("old_stage"):
         boxes = np.zeros((H, W), bool)
         for x0, y0, x1, y1 in mecompose.OLD_STAGE_OVERLAY:
@@ -682,12 +709,16 @@ def build(card_id, layout, canvas, drawn, card):
     foil = (shader, material, pattern); plate = L 1024x1024. layout: 'ex' or 'me'."""
     alpha = canvas[..., 3]
     old = printings(card_id)
-    if layout == "ex":
-        base, reverse = (EX_FOIL, ex_plate(card_id, drawn, alpha)), None
+    # a dual-type card's render on one of its types (dual.renders): the frame plate's icon taken off, the pair set
+    paired = (lambda img, *at, **kw: dual.pair_plate(img, *at, **kw)) if card.get("dual") else (lambda img, *_, **__: img)
+    if layout == "ex":      # Absol ex's plate: its icon off with the glow round it, no ring
+        plate_ex = paired(ex_plate(card_id, drawn, alpha), refs.ABSOL.icon, refs.ICON_R, off=compose.NAME_ICON_CLEAR + 2,
+                          ringed=False)
+        base, reverse = (EX_ULTRA, plate_ex), None
     else:
         base = (ME_HOLO, me_holo_plate(card_id, card, drawn, alpha)) if is_foil(old["base"]) else None
         # every one, whether the old print had a reverse holo or not: the Gen 8 one is the standard
-        reverse = (ME_REVERSE, gen8_plate(card["type"], me_reverse_plate(card, drawn, alpha)))
+        reverse = (ME_REVERSE, gen8_plate(card["type"], paired(me_reverse_plate(card, drawn, alpha), meframe.ICON[:2])))
     pack = lambda p: None if p is None else (p[0], plate_texture(p[1]))
     return {"front": front_texture(canvas), "base": pack(base), "reverse": pack(reverse)}
 
@@ -995,8 +1026,14 @@ def build_modern(card_id, card, canvas, drawn, original):
     out (to Darkness) or closes them (from it), a Mega Hyper Rare's etch takes the new symbol. An edit made in place
     (inplace: Energy, damage) keeps the plates, but for print in the text block the plate cuts out (white text): it is
     cut again. The etch
-    of an ex whose abilities, attacks or weakness row are set again follows them (etch_edits)."""
-    from . import inplace, megaretype, modern
+    of an ex whose abilities, attacks or weakness row are set again follows them (etch_edits). A card that takes its
+    Trainer's medallion off has its cut-out taken off each plate too (medallion.plate_off)."""
+    from . import inplace, japanese, megaretype, modern
+    if bwr.carries(card_id):            # a Black White Rare: its plate and etch edited as its front is (bwr.py)
+        return bwr.build_foil(card_id, card, canvas, drawn, original)
+    if japanese.is_japanese(card_id) and not japanese.twin_of(card_id):   # a Japanese print made English: its plates
+        from . import japrint                                             # made from this render (japrint.py)
+        return japrint.build_foil(card_id, card, canvas, drawn, original)
     alpha = canvas[..., 3]
     old = printings(card_id)
     scan, printed_as = modern.print_of(card_id, original, card, record=False)
@@ -1013,16 +1050,29 @@ def build_modern(card_id, card, canvas, drawn, original):
     if printed_as["stage"]:
         drawn.pop("stage", None)            # the card's own pieces, set again where they were: as printed
     retyped = drawn.pop(retype.WORDS, None)
-    flip = ("type" in edited and printed_as["family"] == "regular"
+    # a dual-type card's render on one of its types (modern.paired): the print's icon (and the ring a full-art or Mega
+    # Hyper Rare plate prints round it) off each plate and etch, the pair set in its pattern (dual.pair_plate,
+    # pair_etch), not cut out
+    pair = card.get("dual")
+    if pair:
+        drawn.pop("type_icon", None)
+    flip = ("type" in edited and printed_as["family"] == "regular" and not bwr.carries(card_id)   # its ink stays
+            and not irex.carries(card_id)
             and retype.white_ink(printed_as["type"]) != retype.white_ink(card["type"]))
     white_now = flip and retype.white_ink(card["type"])
     letters_off = lettering(retyped) if flip else None
     out = {"front": modern_front(card_id, canvas), "base": None, "reverse": None}
+    logo_off = logo30.carries(card_id) and not logo30.keeps(card)
+    medallion_off = not medallion.keeps(card) and medallion.carries(card_id)
     for key in ("base", "reverse"):
         record = old[key]
         if not is_foil(record):
             continue
         img = plate(record)
+        if logo_off:                          # the 30th Celebration logo's cut-out (or foil) off the plate too
+            img = logo30.plate_off(img, card_id)
+        if medallion_off:                     # the Trainer's medallion's cut-out off the plate too
+            img = medallion.plate_off(img, card_id)
         if mega and key == "base":
             img = megaretype.plate(img, original["type"], card["type"],
                                    np.zeros((H, W), np.float32) if retyped is None else retyped,
@@ -1088,16 +1138,24 @@ def build_modern(card_id, card, canvas, drawn, original):
                 img = cut(img, {**drawn, "lettering": letters_off}, TYPE_TEXT + ("lettering",))
         else:
             img = cut(img, rest, STAGE_CUT)
+        if pair:
+            img = dual.pair_plate(img)
         spec = (legacy_shader(record.get("_s") or ""), material_name(record.get("_f") or ""), record.get("_cc") or None)
+        if key == "base" and card["family"] == "ex" and spec[0] == EX_FOIL[0]:
+            spec = EX_ULTRA         # a Scarlet & Violet ex Double Rare: Mega ex's foil, not SunPillar's
         if key == "reverse" and card["family"] == "regular" and generic_reverse(record):
             img, spec = gen8_plate(card["type"], img), ME_REVERSE     # a 1-prize Pokemon: the Gen 8 reverse holo
-        extra = {"etch": texture(record, record.get("_e")), "cf": texture(record, record.get("_cf"))}
+        own_etch = texture(record, record.get("_e"))
+        extra = {"etch": own_etch, "cf": texture(record, record.get("_cf"))}
         if mega:
             extra["etch"] = megaretype.etch(extra["etch"], original, card["type"])
         if blocks and extra["etch"] is not None and printed_as["family"] == "ex" and card["name"].startswith("Mega "):
             extra["etch"] = etch_edits(extra["etch"], printed_as, card, drawn, blocks, in_blocks)
         if "name" in groups and extra["etch"] is not None:
             extra["etch"] = etch_reprinted(extra["etch"], printed, drawn, ("name", "hp"))
+        if pair and extra["etch"] is not None:      # a Mega Hyper Rare etches each type's symbol in its icon
+            symbols = (*pair, lambda t: megaretype.etch(own_etch, original, t)) if original["family"] == "ex" else None
+            extra["etch"] = dual.pair_etch(extra["etch"], symbols)
         out[key] = (spec, plate_texture(img * (alpha / 255)), extra)
     if card["family"] == "regular" and out["base"] is None and out["reverse"] is None:
         # a print with no foil at all: the Gen 8 reverse holo on its era's frame (a reference print's plate, the
@@ -1109,6 +1167,8 @@ def build_modern(card_id, card, canvas, drawn, original):
         panel = img[y0 + i:y1 - i, x0 + i:x1 - i]
         panel[panel < GEN8_LIT[1]] = 255
         img = cut(img, drawn, ME_REVERSE_CUT)
+        if pair:
+            img = dual.pair_plate(img)
         out["reverse"] = (ME_REVERSE, plate_texture(gen8_plate(card["type"], img) * (alpha / 255)), {})
     return out
 
@@ -1329,7 +1389,7 @@ def build_ace(card_id, card, canvas, drawn, original):
 # bare: the item is found on the old art by GrabCut (a Stadium's art has none). The new name and text are cut out at
 # the value the prints cut theirs.
 ACE_GROUND = (260.0, -0.4, 90.0)   # plate = a + b * art luminance, at least the last
-ACE_CUT = {"name": 21.0, "text": 27.0, "icon": 27.0}
+ACE_CUT = {"name": 21.0, "text": 27.0, "icon": 27.0, "gx_banner": 27.0}    # (a Z-Crystal's GX banner: zgx.py)
 ACE_SUBJECT_INSET = (0.08, 0.06)   # GrabCut's rectangle: the window less this share of its width / height each side
 ACE_SUBJECT_EDGE = 1.5             # px blur of the item's edge on the plate
 ACE_SUBJECT_SHARE = (0.05, 0.75)   # an item found outside this share of the window is not one: the art all foiled
@@ -1395,11 +1455,18 @@ def files(foil, stem, card_id):
 
     def png(name, arr):
         buf = io.BytesIO()
-        Image.fromarray(arr).save(buf, "PNG")
+        Image.fromarray(arr).save(buf, "PNG", compress_level=2)    # the same pixels in half the time, 5 % larger
         out[name] = buf.getvalue()
         return name
 
-    record = {"id": card_id, "tcglive": tcg.tcglive_id(card_id), "front": png(f"{stem}-front.png", foil["front"])}
+    from . import japanese
+    from . import reveals
+    # TCG Live prints no Japanese card, nor yet a card revealed before its set is out (reveals.py)
+    # nor a Trainer made from scratch (scratch.py)
+    own = edit.is_scratch_id(card_id)
+    revealed = not own and reveals.is_card(card_id) and tcg._revealed(tcg._set_of(card_id))
+    live = None if own or japanese.is_japanese(card_id) or revealed else tcg.tcglive_id(card_id)
+    record = {"id": card_id, "tcglive": live, "front": png(f"{stem}-front.png", foil["front"])}
     for key, suffix in (("base", "wp"), ("reverse", "wp-ph")):
         if foil[key] is None:
             record[key] = None
@@ -1426,3 +1493,565 @@ def save(foil, out_dir, stem, card_id):
 def card_space(texture):
     """A 1024x1024 texture's card part (733x1024), for previews."""
     return texture[:, tcg.BLEED_X:tcg.BLEED_X + W]
+
+
+# ---------------------------------------------------------------- Pokemon-GX kept as printed (gxprint.py, gxedit.py)
+# A GX print's own plate (TCG Live: HoloFoil_SunLava) cuts out everything printed on it, keyline and all: the plate's
+# median under each kind the GX composers draw, on 16 prints, is 0 for the name, HP, icons, Ability name and text, 16
+# for the banner's white name (thin strokes); the Ability badge is lit (208) with its word cut out, and the name bar's
+# GX logo is lit (246). So an edited GX's plate is its own with what the edits take off filled from the plate round it,
+# then the new print cut out, the badge and logo moved as the print has them. What is taken off is rebuilt by LaMa on the
+# plate (plate_inpainted), as the art under it is.
+GX_CUT = ("name", "hp", "icon", "row_icon", "ability_name", "text", "gx_name", "row_text")
+GX_OFF_GROW = 2          # px round what the edits take off: the plate's cut-outs reach a little past the keyline
+# A full-art GX's etch (Rainbow, SunPillar: _e) hatches the art and leaves the words white out to their keyline (white
+# share by px past the ink on SV46, SV48, SV75: 0.5-0.6 to 2 px, 0.25-0.35 at 3, 0.1 at 4); the Ability badge and the
+# banner are etched black, the cost and row icons ringed. Carried over as printed, an edited card showed its old
+# words in it: what the edits take off is rebuilt by LaMa from the hatching round it, the new print etched as the
+# print etches its own.
+GX_ETCH_WORDS = ("name", "hp", "ability_name", "text", "row_text")
+GX_ETCH_REACH = 2        # px past the new words' ink the etch leaves white
+GX_ETCH_OFF = 4          # px round what the edits take off that the old words' white reaches
+ICON_RING_SPREAD = 900.0  # an icon's etch varies this much at least (levels squared: its rings are black and white)
+ICON_RING_LEFT = 0.5     # and its rings (the mean at each distance from its centre) explain all but this share of it
+ICON_RIM = 2.0           # px: gxedit._slot_icons' discs reach this far past the icon (its white ring)
+
+
+def plate_inpainted(img, where):
+    """A plate with the `where` pixels rebuilt by LaMa, as the art under them is (the edge of the Pokemon, which the
+    foil leaves out, carries on through them; a smooth fill would grey it, and not reach the middle of a wide hole)."""
+    from . import inpaint
+    rgba = np.dstack([img, img, img, np.full_like(img, 255)]).astype(np.float32)
+    out = inpaint.inpaint(rgba, where)[..., :3].mean(axis=-1)
+    return np.where(where, out, img).astype(np.float32)
+
+
+def build_gx(card_id, card, canvas, drawn, original):
+    """Foil of a Pokemon-GX kept as printed (gxprint.compose_card): its own printing; where the edits set something
+    again (gxedit), what was taken off is filled from the plate round it and the new print cut out, the Ability badge
+    and the GX logo taken from the print's own plate; Stage pieces set again take the plate and etch their foil's
+    prints give them (gxstage.foil_pieces), a new portrait's figure cut out. A type change leaves the plate (the print
+    is recoloured where it is). Same shape as build(); a GX has no reverse holo. None for a print TCG Live does not have
+    (tcg.ALT_PRINTS): there is no printing to take its foil from."""
+    from . import gx, gxedit, gxstage
+    if tcg.own_print(card_id):
+        warnings.warn(f"{card_id}: TCG Live does not have this print, so it has no holofoil to make")
+        return None
+    out = {"front": modern_front(card_id, canvas), "base": None, "reverse": None}
+    record = printings(card_id)["base"]
+    if not is_foil(record):
+        return out
+    img = plate(record)
+    original = gxedit.as_printed(original)        # the row as the print shows it (a -20 an edit sets to -30)
+    groups = gxedit.changed(original, card)
+    if groups:
+        own = img.copy()
+        scan = tcg.scan(card_id)            # the plate lies as the print does, whatever its colours
+        printed = gxedit.printed_of(scan, original)
+        off, groups = gxedit.off_card(card_id, original, card, groups)   # a shiny print: all of it (textless)
+        lama, row, banner = gxedit.taken_off(scan, original, off, groups, printed, gxedit.keyline_grow(card_id))
+        lama = gxedit.keep_shown(card_id, scan, original, lama)       # as the art keeps them (a shiny's outlines)
+        lama = lama | gxstage.taken_off(original, card)               # a Stage card made Basic: its pieces
+        off = dilate(lama | row | banner, GX_OFF_GROW)
+        if off.any():
+            img = plate_inpainted(img, off)
+        if "badge" in drawn:                # the print's own badge: lit, its word cut out
+            hue, sat, val = hsv(scan[..., :3])
+            pills = gx.badge_pills(hue, sat, val, 330, H)
+            if pills.any():
+                ys, xs = np.nonzero(pills)
+                img = put_badge(img, drawn["badge"], own, (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
+            else:
+                img = cut(img, drawn, ("badge",))
+        if "logo" in drawn:                 # the name bar's GX logo, lit as printed, moved with the name
+            before = gxedit.logo_shape(scan, bool(original.get("tag_team")))
+            cols = lambda a: np.flatnonzero(a.max(axis=0) > 0.5)
+            if before.any() and len(cols(drawn["logo"])):
+                moved = np.roll(own, int(cols(drawn["logo"])[0] - cols(before)[0]), axis=1)
+                img = img * (1 - drawn["logo"]) + moved * drawn["logo"]
+        img = cut(img, drawn, GX_CUT)
+        img = _stage_foil(img, drawn, gxstage.foil_pieces(record.get("_f") or "", "plate"), card)
+    spec = (legacy_shader(record.get("_s") or ""), material_name(record.get("_f") or ""), record.get("_cc") or None)
+    extra = {"etch": texture(record, record.get("_e")), "cf": texture(record, record.get("_cf"))}
+    if groups and extra["etch"] is not None:
+        logo = None
+        if "logo" in drawn:
+            logo = gxedit.logo_shape(scan, bool(original.get("tag_team")))
+        extra["etch"] = etch_gx(extra["etch"], lama | row | banner, drawn,
+                                gxedit._slot_icons(scan[..., :3], 330, H - 120), logo)
+        extra["etch"] = _stage_etch(extra["etch"], drawn, gxstage.foil_pieces(record.get("_f") or "", "etch"), card)
+    out["base"] = (spec, plate_texture(img * (canvas[..., 3] / 255)), extra)
+    return out
+
+
+def _stage_foil(img, drawn, patterns, card):
+    """A plate (card space) with the GX Stage pieces set again (drawn "gx_stage") as the foil's prints show them
+    (patterns: gxstage.foil_pieces), the new portrait's figure (drawn "figure") cut out. As it is for a foil not
+    measured."""
+    a = drawn.get("gx_stage")
+    pattern = patterns.get(int(card.get("stage") or 0))
+    if a is None or pattern is None:
+        return img
+    img = img * (1 - a) + pattern * a
+    if drawn.get("figure") is not None:
+        img = img * (1 - np.clip(drawn["figure"], 0, 1))
+    return img.astype(np.float32)
+
+
+def _stage_etch(etch, drawn, patterns, card):
+    """A full-art GX's etch with the Stage pieces set again (drawn "gx_stage") as the foil's prints etch them (their
+    octagon black, figure and all)."""
+    a = drawn.get("gx_stage")
+    pattern = patterns.get(int(card.get("stage") or 0))
+    if a is None or pattern is None:
+        return etch
+    n = etch.shape[0]
+    out = etch.copy()
+    view = _planes(out)
+    colours = min(3, view.shape[2])
+    c = np.clip(_etch_space(a, n), 0, 1)
+    e = view[..., 0].astype(np.float32) * (1 - c) + _etch_space(pattern, n) * c
+    view[..., :colours] = np.round(np.clip(e, 0, 255))[..., None].astype(view.dtype)
+    return out
+
+
+def _etch_space(cover, n):
+    """Card-space coverage (HxW, 0..1) in an n x n texture's space (the card in the middle of TEX x TEX)."""
+    tex = np.zeros((TEX, TEX), np.float32)
+    tex[:, tcg.BLEED_X:tcg.BLEED_X + W] = cover
+    return tex if n == TEX else cv2.resize(tex, (n, n), interpolation=cv2.INTER_AREA)
+
+
+def _grey_inpainted(img, where):
+    """A one-channel texture with the `where` pixels rebuilt by LaMa from round them."""
+    from . import inpaint
+    rgba = np.dstack([img, img, img, np.full_like(img, 255)]).astype(np.float32)
+    return np.where(where, inpaint.inpaint(rgba, where)[..., :3].mean(axis=-1), img).astype(np.float32)
+
+
+def _shifted(img, dx, dy=0.0):
+    return cv2.warpAffine(img, np.float32([[1, 0, dx], [0, 1, dy]]), (img.shape[1], img.shape[0]),
+                          flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+
+def etch_gx(etch, off, drawn, own_icons=None, logo_before=None):
+    """A full-art GX's etch (as TCG Live has it) after its print was edited in place (gxedit): what the edits took off
+    (off: card space, the old words' white keyline reached past it by GX_ETCH_OFF) rebuilt by LaMa from the hatching
+    round it; the new words white out to GX_ETCH_REACH past their ink, a new Ability badge black, new cost and row
+    icons ringed as the print's own first cost icon is (own_icons: the print's icon discs, card space), the name's GX
+    logo moved with it (logo_before: where it was)."""
+    n = etch.shape[0]
+    out = etch.copy()
+    view = _planes(out)
+    colours = min(3, view.shape[2])                        # not an alpha channel
+    before = view[..., 0].astype(np.float32)
+    e = before.copy()
+    gone = _etch_space(dilate(off, GX_ETCH_OFF).astype(np.float32), n) > 0.02
+    if gone.any():
+        e = _grey_inpainted(e, gone)
+    k = n / TEX                                            # etch px per card px
+    if logo_before is not None and logo_before.any() and drawn.get("logo") is not None and drawn["logo"].any():
+        cols = lambda a: np.flatnonzero(a.max(axis=0) > 0.5)
+        dx = float(cols(drawn["logo"])[0] - cols(logo_before)[0]) * k
+        c = np.clip(_etch_space(dilate(drawn["logo"] > 0.5, 2).astype(np.float32), n), 0, 1)
+        e = e * (1 - c) + _shifted(before, dx) * c
+    words = np.zeros((H, W), np.float32)
+    for kind in GX_ETCH_WORDS:
+        if kind in drawn:
+            np.maximum(words, drawn[kind], out=words)
+    if words.any():
+        r = GX_ETCH_REACH
+        grown = cv2.dilate(words, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+        c = np.clip(_etch_space(grown, n), 0, 1)
+        e = e * (1 - c) + 255 * c
+    if drawn.get("badge") is not None:
+        e = e * (1 - np.clip(_etch_space(drawn["badge"], n), 0, 1))
+    donor = _icon_donor(before, own_icons, k) if own_icons is not None else None
+    if donor is not None:
+        for kind in ("icon", "row_icon"):
+            if drawn.get(kind) is not None:
+                _stamp_icons(e, drawn[kind], *donor, k, tcg.BLEED_X)
+    view[..., :colours] = np.round(np.clip(e, 0, 255))[..., None].astype(view.dtype)
+    return out
+
+
+def _stamp_icons(img, cover, patch, pr, k=1.0, x_off=0, snap=False):
+    """Each round icon drawn in cover (card space) stamped on img in place, as patch (a square round an icon of radius
+    pr px, its centre in the middle) shows one, scaled to it. img: card space (k 1, x_off 0) or a texture's (k its px
+    per card px, x_off the card's left edge in card px). snap: an icon about the patch's size is set on whole px,
+    unscaled (an etch's fine rings stay sharp)."""
+    q = (patch.shape[0] - 1) / 2
+    for icon in _icons_of(cover):
+        cx, cy, r = (icon[0] + x_off) * k, icon[1] * k, icon[2] * k
+        s = r / pr
+        if snap and abs(s - 1) < 0.05:
+            cx, cy, s = round(cx), round(cy), 1.0
+        ty0, ty1 = max(int(cy - r) - 2, 0), min(int(cy + r) + 3, img.shape[0])
+        tx0, tx1 = max(int(cx - r) - 2, 0), min(int(cx + r) + 3, img.shape[1])
+        if ty1 <= ty0 or tx1 <= tx0:
+            continue
+        yy, xx = np.mgrid[ty0:ty1, tx0:tx1].astype(np.float32)
+        stamp = cv2.remap(patch, (q + (xx - cx) / s).astype(np.float32),
+                          (q + (yy - cy) / s).astype(np.float32), cv2.INTER_LINEAR,
+                          borderMode=cv2.BORDER_REPLICATE)
+        disc = np.clip(r + 0.5 - np.hypot(xx - cx, yy - cy), 0, 1)
+        img[ty0:ty1, tx0:tx1] = img[ty0:ty1, tx0:tx1] * (1 - disc) + stamp * disc
+    return img
+
+
+def _radial(src, cx, cy, r):
+    """(what the mean at each distance from (cx, cy) leaves of src's disc of radius r, as a share of its variance;
+    that variance; the square patch round it): how round a shape is, centred there."""
+    q = int(np.ceil(r)) + 2
+    yy, xx = np.mgrid[-q:q + 1, -q:q + 1].astype(np.float32)
+    patch = cv2.remap(src, (xx + cx).astype(np.float32), (yy + cy).astype(np.float32), cv2.INTER_LINEAR,
+                      borderMode=cv2.BORDER_REPLICATE)
+    d = np.round(np.hypot(xx, yy) * 2).astype(int)
+    inside = d <= 2 * r
+    rings = (np.bincount(d[inside], weights=patch[inside]) / np.maximum(np.bincount(d[inside]), 1))[d[inside]]
+    spread = float(patch[inside].var())
+    return float(((patch[inside] - rings) ** 2).mean()) / max(spread, 1.0), spread, patch
+
+
+def _centred(src, cx, cy, r, reach=2.0):
+    """(cx, cy) moved by up to reach px (half px steps) to where src's disc of radius r there is roundest (_radial)."""
+    steps = np.arange(-reach, reach + 0.01, 0.5)
+    return min(((cx + dx, cy + dy) for dx in steps for dy in steps), key=lambda c: _radial(src, c[0], c[1], r)[0])
+
+
+def _icons_of(cover):
+    """[(cx, cy, r)] card space: the round icons drawn in a coverage, a row of touching ones (a cost) split by its
+    width (each as wide as tall)."""
+    out = []
+    for mask, (x0, y0, x1, y1) in _parts(cover):
+        if mask.sum() < 60:
+            continue
+        m = max(1, int(round((x1 - x0) / max(y1 - y0, 1))))
+        step = (x1 - x0) / m
+        ys, xs = np.nonzero(mask)
+        for i in range(m):
+            piece = (xs >= x0 + i * step) & (xs < x0 + (i + 1) * step)
+            if piece.sum() >= 30:        # its centre and radius from its pixels (a disc's centroid and area)
+                out.append((float(xs[piece].mean()), float(ys[piece].mean()), float(np.sqrt(piece.sum() / np.pi))))
+    return out
+
+
+def _icon_donor(etch, discs, k):
+    """(the etch of the print's first cost icon, as a square patch round its centre; its radius in etch px), or None:
+    the rings the etch draws an icon with."""
+    src = etch.astype(np.float32)
+    rings_at = lambda cx, cy, r: _radial(src, cx, cy, r)      # what rings leave
+    best = None
+    for x, y, r in _icons_of(discs.astype(np.float32)):      # circles found on the print: icons, now and then art
+        r = (r - ICON_RIM) * k                                # the icon, not the white ring round it
+        tries = [rings_at((x + tcg.BLEED_X + dx) * k, (y + dy) * k, r)
+                 for dx in np.arange(-2, 2.01, 0.5) for dy in np.arange(-2, 2.01, 0.5)]   # its centre, to a half px
+        left, spread, patch = min(tries, key=lambda t: t[0])
+        if spread > ICON_RING_SPREAD and left < ICON_RING_LEFT and (best is None or left < best[0]):
+            best = (left, patch, r)
+    return None if best is None else best[1:]
+
+
+# ---------------------------------------------------------------- a Pokemon VMAX kept as printed (vmaxedit.py)
+# Every VMAX printing TCG Live has carries a plate and an etch (_e): the regular Holo Rare VMAX and the promos
+# SunPillar_Amplify, the Secret ones (rainbow, alternate art) and Shining Fates' Shiny Vault SWSecret. Measured on 30
+# of them (12 regular, 10 Secret, 4 Shiny Vault, 4 promos), each kind of print where the composers set the original
+# again (vmaxedit), the median of its core against the plate round it:
+# - plate: the name, HP, attack and Ability names, damage, text and the weakness row's words cut out to 0, keylines
+#   and all; the VMAX logo ~45 (mostly cut); a cost or row icon a flat 178 disc (a cost icon with a darker rim where its
+#   white ring is, a row icon none: the bar round it is 250); the name bar's type icon 180 (106 on a Secret print);
+#   the Ability badge lit (255), its word cut out.
+# - etch: the name, HP, logo, Ability badge and the weakness row black; attack and Ability names, damage and text white
+#   with their keylines, reaching about 1 px past them (white share 0.5 at 1 px, 0.3 at 2, 0.17 round them); the black
+#   ones end at their keylines; cost and row icons black discs on a regular print, ringed on a Secret one.
+# So an edited VMAX's plate and etch are its own with what the edits take off rebuilt by LaMa from round it (as the
+# art under it is), then the new print set as the print sets its own: words cut out of the plate, white or black on
+# the etch; icons stamped as the print's own first ones show on each (found on the print, centred where they are
+# roundest); the badge and logo taken from the print's own plate, moved where they now are. A type change swaps the
+# type icon for one of the same shape: the plate and etch keep it.
+VMAX_CUT = ("name", "hp", "ability_name", "text", "row_text")    # cut out of the plate (0)
+VMAX_ETCH_WHITE = ("ability_name", "text")
+VMAX_ETCH_BLACK = ("name", "hp", "row_text", "badge")
+VMAX_ETCH_REACH = 1        # px past the white words' keylines the etch leaves white
+VMAX_OFF_GROW = 2          # px round what the edits take off: the plate's cut-outs reach a little past the keyline
+VMAX_ICON_REACH = 2.0      # px a print's icon may lie off where it is found
+# A cost or row icon's plate: its middle is flat at VMAX_ICON_PLATE (188 cost icons on 50 prints, std within 14 px of
+# the centre: median 0.7, 5th percentile 0.4; placed off them on text or art: 30 to 100), its disc varies at least
+# VMAX_ICON_SPREAD (levels squared; 217 cost icons on 60 prints: 1st percentile 957, its dark rim; 213 row icons: 40,
+# its edge on the bar). It is looked for in a square of VMAX_ICON_LOOK's side px round each point near where it is
+# set (x, y reach): vmaxedit.Printed sets some prints' blocks a line of text (28.6 px) off (10 of 181).
+VMAX_ICON_PLATE, VMAX_ICON_PLATE_TOL, VMAX_ICON_FLAT = 178.0, 15.0, 6.0
+VMAX_ICON_LOOK = {"icon": (19, 6, 32), "row_icon": (11, 4, 4)}
+VMAX_ICON_SPREAD = {"icon": 600.0, "row_icon": 20.0}
+# prints that lend their icons (by shader: a regular print's etch draws them black, a Secret one's ringed) and their
+# Ability badge to a print without its own
+VMAX_ICON_REFS = {"Cards/Foil/HoloFoil_SunPillar_Amplify_J": "swsh3-20", "Cards/Foil/HoloFoil_SWSecret_J": "swsh7-215"}
+VMAX_ICON_REF = "swsh3-20"
+VMAX_BADGE_REF = "swsh4-21"
+# A regular Pokemon V's plate (vedit.py, the same template) leaves its cost and row icons matte: 0 at the middle of
+# every one on the 76 Holo Rare V measured (a VMAX's: VMAX_ICON_PLATE). Below ICON_MATTE (median of the print's own
+# icons, a (2 ICON_MATTE_R + 1) px square at each middle) an edited print's new icons are cut out, not stamped.
+ICON_MATTE, ICON_MATTE_R = 60.0, 3
+
+
+def vmax_own_icons(printed, original):
+    """{"icon": [(cx, cy)], "row_icon": [(cx, cy)]}: card space, where the print sets its cost icons (its attacks
+    where vmaxedit.Printed finds them: circles found on the print are as often art or letters) and its weakness row's
+    icons (weakness, resistance, Retreat), as the composers place them."""
+    from . import vmaxedit as vm
+    _, moved, _ = printed.moves
+    cost = []
+    for kind, _, got, dy in moved:
+        if kind == "attack" and got.get("icon") is not None:
+            cost += [(x, y) for x, y, _ in _icons_of(np.roll(got["icon"], dy, 0))]
+    row = [(vm.ROW_ICONS[s], vm.ROW_Y) for s in ("weakness", "resistance") if original.get(s)]
+    row += [(vm.RETREAT_X0 + vm.RETREAT_PITCH * i, vm.ROW_Y) for i in range(int(original.get("retreat") or 0))]
+    return {"icon": cost, "row_icon": row}
+
+
+def icons_matte(img, places, record):
+    """Whether a print's plate leaves its cost and row icons matte (0): every regular Holo Rare V TCG Live has (76 of
+    them measured: 0 at each icon's middle), where a VMAX's and a promo V with an etch light them (VMAX_ICON_PLATE).
+    img: the print's own plate; places: vmax_own_icons. A print with no icons to look at goes by its etch: none, matte."""
+    got = [float(np.median(img[max(int(round(y)) - ICON_MATTE_R, 0):int(round(y)) + ICON_MATTE_R + 1,
+                               max(int(round(x)) - ICON_MATTE_R, 0):int(round(x)) + ICON_MATTE_R + 1]))
+           for kind in ("icon", "row_icon") for x, y in places.get(kind, ())]
+    if not got:
+        return not record.get("_e")
+    return float(np.median(got)) < ICON_MATTE
+
+
+def vmax_donors(img, etch, places):
+    """{kind: ((plate patch, radius), (etch patch, radius) or None)}: each kind of icon as the plate and the etch
+    (one channel, n x n, or None) show the print's roundest one of it (places: vmax_own_icons). Kinds it prints none
+    of are left out."""
+    from . import vmaxedit as vm
+    radius = {"icon": vm.COST_R, "row_icon": vm.ROW_R}
+    out = {}
+    for kind, at in places.items():
+        r = radius[kind]
+        best = None
+        for place in at:
+            c = _flat_disc(img, *place, *VMAX_ICON_LOOK[kind])
+            if c is None:
+                continue                # no icon there (the finder set its block a line off; art, text)
+            c = _centred(img, *c, r, VMAX_ICON_REACH)
+            left, spread, _ = _radial(img, *c, r)
+            if spread < VMAX_ICON_SPREAD[kind]:
+                continue                        # flat: no icon's rim
+            if best is None or left < best[0]:
+                best = (left, c)
+        if best is None:
+            continue
+        (cx, cy), e = best[1], None
+        if etch is not None:            # on whole etch px: its rings are a px or two wide, a half px greys them
+            k = etch.shape[0] / TEX
+            ex, ey = round((cx + tcg.BLEED_X) * k), round(cy * k)
+            ex, ey = min(((ex + dx, ey + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)),
+                         key=lambda c: _radial(etch, c[0], c[1], r * k)[0])
+            e = (_radial(etch, ex, ey, r * k)[2], r * k)
+        out[kind] = ((_radial(img, cx, cy, r)[2], r), e)
+    return out
+
+
+def _flat_disc(img, cx, cy, side, reach_x, reach_y):
+    """Where near (cx, cy) (within reach_x, reach_y px) img holds an icon's flat middle: the centre of the patch of
+    points whose side x side px square round them is VMAX_ICON_PLATE and flat (VMAX_ICON_FLAT), the largest there;
+    None if there is none."""
+    x0, x1 = max(int(cx - reach_x), 0), min(int(cx + reach_x) + 1, W)
+    y0, y1 = max(int(cy - reach_y), 0), min(int(cy + reach_y) + 1, H)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    m = side // 2 + 1
+    a0, a1, b0, b1 = max(x0 - m, 0), min(x1 + m, W), max(y0 - m, 0), min(y1 + m, H)
+    part = img[b0:b1, a0:a1].astype(np.float32)
+    mean = cv2.blur(part, (side, side))
+    std = np.sqrt(np.maximum(cv2.blur(part * part, (side, side)) - mean * mean, 0))
+    ok = (np.abs(mean - VMAX_ICON_PLATE) <= VMAX_ICON_PLATE_TOL) & (std < VMAX_ICON_FLAT)
+    ok = ok[y0 - b0:y1 - b0, x0 - a0:x1 - a0]
+    n, labels, stats, centres = cv2.connectedComponentsWithStats(ok.astype(np.uint8))
+    if n < 2:
+        return None
+    i = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    return float(centres[i][0] + x0), float(centres[i][1] + y0)
+
+
+def _vmax_etch(record):
+    e = texture(record, record.get("_e"))
+    return None if e is None else _planes(e)[..., 0].astype(np.float32)
+
+
+@functools.lru_cache(maxsize=4)
+def _vmax_ref_donors(card_id):
+    """vmax_donors of a VMAX_ICON_REFS print, as it is printed."""
+    from . import vmaxedit as vm
+    record, original = printings(card_id)["base"], vm.read_card(card_id)
+    return vmax_donors(plate(record).astype(np.float32), _vmax_etch(record),
+                       vmax_own_icons(vm.Printed(tcg.scan(card_id), original), original))
+
+
+def _vmax_badge_box(printed):
+    """The box (x0, y0, x1, y1) round the print's first Ability badge, where vmaxedit.Printed finds its block (its
+    red alone is no guide: red art passes for a badge), or None."""
+    _, moved, _ = printed.moves
+    for kind, _, got, dy in moved:
+        if kind == "ability" and got.get("badge") is not None and got["badge"].max() > 0.5:
+            ys, xs = np.nonzero(np.roll(got["badge"] > 0.5, dy, 0))
+            return xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+    return None
+
+
+@functools.lru_cache(maxsize=1)
+def _vmax_ref_badge():
+    """(VMAX_BADGE_REF's plate, the box round its Ability badge)."""
+    from . import vmaxedit as vm
+    printed = vm.Printed(tcg.scan(VMAX_BADGE_REF), vm.read_card(VMAX_BADGE_REF))
+    return plate(printings(VMAX_BADGE_REF)["base"]).astype(np.float32), _vmax_badge_box(printed)
+
+
+def vmax_kept(original, card):
+    """bool HxW: the print's icons an edit keeps, which what it takes off round them must not reach when it is rebuilt
+    (on the etch it is grown by GX_ETCH_OFF): the type icon (its plate and etch stay whatever the type), the weakness
+    and resistance icons whose side does not change, and the Retreat circles the card keeps."""
+    from . import vmaxedit as vm
+    yy, xx = np.mgrid[:H, :W]
+    out = np.hypot(xx - vm.TYPE_ICON[0], yy - vm.TYPE_ICON[1]) <= vm.TYPE_ICON_COVER
+    r = vm.ROW_R + vm.KEPT_MARGIN
+    for side, x in vm.ROW_ICONS.items():
+        if original.get(side) and vm._side_view(original.get(side)) == vm._side_view(card.get(side)):
+            out |= np.hypot(xx - x, yy - vm.ROW_Y) <= r
+    for i in range(min(int(original.get("retreat") or 0), int(card.get("retreat") or 0))):
+        out |= np.hypot(xx - (vm.RETREAT_X0 + vm.RETREAT_PITCH * i), yy - vm.ROW_Y) <= r
+    return out
+
+
+def _not_type_icon(cover):
+    """An "icon" coverage without the name bar's type icon (a type change: its plate and etch stay)."""
+    from . import vmaxedit as vm
+    yy, xx = np.mgrid[:H, :W]
+    away = np.hypot(xx - vm.TYPE_ICON[0], yy - vm.TYPE_ICON[1]) > vm.TYPE_ICON_COVER + 3
+    return cover * away
+
+
+def build_vmax(card_id, card, canvas, drawn, original, editor=None):
+    """Foil of a Pokemon VMAX kept as printed (vmaxedit.compose_card): its own printing (plate and etch); where the
+    edits set something again, what was taken off is rebuilt by LaMa from round it and the new print set on both as
+    the print sets its own (see above). Same shape as build(); a VMAX has no reverse holo. None for a print TCG Live
+    does not have (tcg.ALT_PRINTS). editor: the module that edited the print (default vmaxedit; vedit for a Pokemon V
+    kept a V: the same Sword & Shield template, plates and etches as a VMAX's, its icons where a VMAX's are; a type
+    change, which recolours a regular V's band, keeps the plate as printed, as it keeps a VMAX's; vstaredit for a
+    Pokemon VSTAR). An editor may say how its prints differ: FOIL_CUTS, the kinds its plate cuts out (default
+    VMAX_CUT, then its FOIL_CUT); FOIL_ETCH_BLACK, the kinds its etch blacks out (default VMAX_ETCH_BLACK); foil_edit
+    (plate, etch, scan, original, card, printed) -> (plate, etch, card-space bool mask they now hold as the edit
+    wants it, not to be rebuilt round the taken-off print: a VSTAR's grown VSTAR Power panel)."""
+    from . import vmaxedit
+    vm = editor or vmaxedit
+    if tcg.own_print(card_id):
+        warnings.warn(f"{card_id}: TCG Live does not have this print, so it has no holofoil to make")
+        return None
+    out = {"front": modern_front(card_id, canvas), "base": None, "reverse": None}
+    record = printings(card_id)["base"]
+    if not is_foil(record):
+        return out
+    img = plate(record).astype(np.float32)
+    spec = (legacy_shader(record.get("_s") or ""), material_name(record.get("_f") or ""), record.get("_cc") or None)
+    extra = {"etch": texture(record, record.get("_e")), "cf": texture(record, record.get("_cf"))}
+    groups = tuple(g for g in vm.changed(original, card) if g != "type")    # a type change keeps both
+    if groups:
+        own = img.copy()
+        scan = tcg.scan(card_id)
+        printed = vm.printed_of(scan, original)
+        lama, row = vm.taken_off(scan, original, card, groups, printed)
+        off = lama | row
+        kept = vmax_kept(original, card)
+        if off.any():
+            img = plate_inpainted(img, dilate(off, VMAX_OFF_GROW) & ~kept)
+        edit_foil = getattr(vm, "foil_edit", None)
+        if edit_foil is not None:           # the editor's own changes to both (a VSTAR's grown panel)
+            img, extra["etch"], held = edit_foil(img, extra["etch"], scan, original, card, printed)
+            off = off & ~held
+        icons = {k: _not_type_icon(drawn[k]) if k == "icon" else drawn[k]
+                 for k in ("icon", "row_icon") if drawn.get(k) is not None}
+        icons = {k: c for k, c in icons.items() if c.max() > 0.5}
+        donors, matte = {}, {}
+        if icons and icons_matte(own, vmax_own_icons(printed, original), record):
+            matte, icons = icons, {}       # a regular V's: cut out as the words are (its type icon as printed)
+        if icons:
+            donors = vmax_donors(own, _vmax_etch(record), vmax_own_icons(printed, original))
+            ref = VMAX_ICON_REFS.get(record.get("_s") or "", VMAX_ICON_REF)
+            for kind in icons:
+                if kind not in donors and ref != card_id:
+                    donors[kind] = _vmax_ref_donors(ref).get(kind)
+                if donors.get(kind) is None and kind == "row_icon" and donors.get("icon"):
+                    donors[kind] = donors["icon"]              # a cost icon, scaled, is the next best
+        for kind, c in icons.items():
+            if donors.get(kind):
+                _stamp_icons(img, c, *donors[kind][0])
+        if drawn.get("badge") is not None and drawn["badge"].max() > 0.5:   # the badge: lit, its word cut out
+            box = _vmax_badge_box(printed) if original.get("abilities") else None
+            src, box = (own, box) if box else _vmax_ref_badge()
+            img = put_badge(img, drawn["badge"], src, box)
+        logo = vm.logo_shape(scan) if drawn.get("logo") is not None else None
+        cols = lambda a: np.flatnonzero(a.max(axis=0) > 0.5)
+        if logo is not None and logo.any() and len(cols(drawn["logo"])):    # the VMAX logo, moved with the name
+            moved = np.roll(own, int(cols(drawn["logo"])[0] - cols(logo)[0]), axis=1)
+            img = img * (1 - drawn["logo"]) + moved * drawn["logo"]
+        more = tuple(getattr(vm, "FOIL_CUT", ()))       # pieces of the editor's own (a V's Stage: vstage.py)
+        cuts = tuple(getattr(vm, "FOIL_CUTS", VMAX_CUT))
+        img = cut(img, {**drawn, **matte}, cuts + more + tuple(matte))
+        if extra["etch"] is not None:
+            extra["etch"] = etch_vmax(extra["etch"], off, {**drawn, **matte}, icons,
+                                      {k: d[1] for k, d in donors.items() if d and d[1] is not None}, logo, kept,
+                                      black=tuple(getattr(vm, "FOIL_ETCH_BLACK", VMAX_ETCH_BLACK)) + more
+                                      + tuple(matte))
+    out["base"] = (spec, plate_texture(img * (canvas[..., 3] / 255)), extra)
+    return out
+
+
+def etch_vmax(etch, off, drawn, icons, donors, logo_before=None, kept=None, black=VMAX_ETCH_BLACK):
+    """A VMAX's etch (as TCG Live has it) after its print was edited in place (vmaxedit): what the edits took off
+    (off: card space, reached past by GX_ETCH_OFF, not into kept: vmax_kept) rebuilt by LaMa from round it; the new attack and Ability words
+    white out to VMAX_ETCH_REACH past their keylines, the name, HP, badge and the weakness row's words black, the icons
+    (icons: {kind: coverage}) stamped as donors ({kind: (etch patch, radius)}: vmax_donors) show the print's own, the
+    VMAX logo moved with the name (logo_before: where it was)."""
+    n = etch.shape[0]
+    out = etch.copy()
+    view = _planes(out)
+    colours = min(3, view.shape[2])                        # not an alpha channel
+    before = view[..., 0].astype(np.float32)
+    e = before.copy()
+    grown = dilate(off, GX_ETCH_OFF)
+    if kept is not None:
+        grown &= ~dilate(kept, 1)
+    gone = _etch_space(grown.astype(np.float32), n) > 0.02
+    if gone.any():
+        e = _grey_inpainted(e, gone)
+    k = n / TEX                                            # etch px per card px
+    if logo_before is not None and logo_before.any() and drawn.get("logo") is not None and drawn["logo"].any():
+        cols = lambda a: np.flatnonzero(a.max(axis=0) > 0.5)
+        dx = float(cols(drawn["logo"])[0] - cols(logo_before)[0]) * k
+        c = np.clip(_etch_space(dilate(drawn["logo"] > 0.5, 2).astype(np.float32), n), 0, 1)
+        e = e * (1 - c) + _shifted(before, dx) * c
+
+    def cover(kinds):
+        got = np.zeros((H, W), np.float32)
+        for kind in kinds:
+            if drawn.get(kind) is not None:
+                np.maximum(got, drawn[kind], out=got)
+        return got
+
+    white = cover(VMAX_ETCH_WHITE)
+    if white.any():
+        r = VMAX_ETCH_REACH
+        grown = cv2.dilate(white, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+        c = np.clip(_etch_space(grown, n), 0, 1)
+        e = e * (1 - c) + 255 * c
+    black = cover(black)
+    if black.any():
+        e = e * (1 - np.clip(_etch_space(black, n), 0, 1))
+    for kind, c in icons.items():
+        if donors.get(kind) is not None:
+            _stamp_icons(e, c, *donors[kind], k, tcg.BLEED_X, snap=True)
+    view[..., :colours] = np.round(np.clip(e, 0, 255))[..., None].astype(view.dtype)
+    return out
+

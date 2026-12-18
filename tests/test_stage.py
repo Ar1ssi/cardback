@@ -42,8 +42,19 @@ class Editing(unittest.TestCase):
             self.assertEqual(stage.sprite_of(stage.MEGA), "mega")
         tab.assert_called_once_with()
 
+    def test_tera_stage(self):
+        out = edit.apply(card(), {"stage": 4, "evolves_from": "Kadabra"})
+        self.assertEqual(out["stage"], stage.TERA)
+        self.assertEqual(edit.changes(card(), out), ["Stage: Stage 1 → Tera", "Evolves from: Abra → Kadabra"])
+        self.assertEqual(modern.stage_parts(card(stage=3), card(stage=4)), ("tab",))
+        with self.assertRaises(ValueError):
+            edit.apply(card(), {"stage": 4, "evolves_from": ""})
+        with mock.patch.object(stage, "word_tab", return_value="tera") as tab:
+            self.assertEqual(stage.sprite_of(stage.TERA), "tera")
+        tab.assert_called_once_with("TERA")
+
     def test_rejections(self):
-        for edits in ({"stage": 4}, {"stage": True}, {"stage": "1"}, {"evolves_from": ""},
+        for edits in ({"stage": 5}, {"stage": True}, {"stage": "1"}, {"evolves_from": ""},
                       {"stage": 2, "evolves_from": "  "}, {"portrait": "../x"}, {"portrait": 5}):
             with self.subTest(edits), self.assertRaises(ValueError):
                 edit.apply(card(), edits)
@@ -69,6 +80,27 @@ class Parts(unittest.TestCase):
         self.assertEqual(stage.strip_end(card(family="ex", name="Mega Clefable")), stage.MEGA_STRIP_END)
         self.assertEqual(stage.strip_end(card(family="ex", name="Alakazam")), stage.STRIP[2])
         self.assertEqual(stage.strip_end(card(name="Mega Man")), stage.STRIP[2])     # regular: no badge
+
+    def test_ex_line_ends_before_the_strips_slanted_end(self):
+        self.assertEqual(stage.evolves_right(card(family="ex", name="Team Rocket’s Crobat")), stage.EX_EVOLVES_RIGHT)
+        self.assertEqual(stage.evolves_right(card(family="ex", name="Mega Clefable")),
+                         min(stage.EX_EVOLVES_RIGHT, stage.MEGA_STRIP_END - stage.STRIP_PAD))
+        self.assertEqual(stage.evolves_right(card()), stage.EVOLVES_RIGHT)                  # regular: the long strip
+        restyled = card()
+        del restyled["family"]                                     # an older card's restyle: as before
+        self.assertEqual(stage.evolves_right(restyled), stage.EVOLVES_RIGHT)
+
+    def test_evolves_face_is_the_first_to_be_had(self):
+        stage.evolves_style.cache_clear()
+        semibold, bold = (name for name, _ in stage.EVOLVES_FACES)
+        try:
+            with mock.patch.object(stage, "_font_file", side_effect=lambda n: f"/fonts/{n}"):
+                self.assertEqual(stage.evolves_style(), dict(face=f"/fonts/{semibold}", **stage.EVOLVES_FACES[0][1]))
+            stage.evolves_style.cache_clear()
+            with mock.patch.object(stage, "_font_file", side_effect=lambda n: f"/fonts/{n}" if n == bold else None):
+                self.assertEqual(stage.evolves_style(), dict(face=f"/fonts/{bold}", **stage.EVOLVES_FACES[1][1]))
+        finally:
+            stage.evolves_style.cache_clear()
 
     def test_evolves_face_falls_back_to_gill_sans(self):
         stage.evolves_style.cache_clear()
@@ -260,6 +292,19 @@ class Portrait(unittest.TestCase):
             self.assertEqual((rows.min(), rows.max()), (96, 117))
             img[96:118, 200:420, :3] = (200, 40, 40)                 # no strip here: art
             self.assertFalse(stage.strip_shape(img).any())
+
+    def test_strip_shape_leaves_out_grained_silver_round_it(self):
+        sprite = np.zeros((H, W, 4), np.float32)
+        sprite[95:116, 128:470, 3] = 255                             # the me1 strip
+        sprite[86:126, 128:131, 3] = 255                             # the ring's rim, reaching into the strip box
+        rng = np.random.default_rng(3)
+        img = np.zeros((H, W, 4), np.float32)
+        img[..., :3] = 170 + rng.normal(0, 12, (H, W, 1))            # a Metal card's grained silver bar, grey art
+        img[95:116, :, :3] = np.linspace(255, 120, 21)[:, None, None]    # the strip: each row flat along it
+        img[100:112, 150:300:6, :3] = 30                             # its letters
+        with mock.patch.object(stage.meframe, "stage_sprite", return_value=sprite):
+            rows = np.flatnonzero(stage.strip_shape(img).any(axis=1))
+        self.assertEqual((rows.min(), rows.max()), (95, 115))
 
     def test_home_render_is_fitted_and_inked(self):
         art = np.zeros((512, 512, 4), np.float32)

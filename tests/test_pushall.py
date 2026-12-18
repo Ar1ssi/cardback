@@ -201,6 +201,58 @@ class PushAll(unittest.TestCase):
         with mock.patch.dict("os.environ", {"SVRESTYLE_PTCG_SIM": ""}), self.assertRaisesRegex(gui.UserError, "SVRESTYLE_PTCG_SIM"):
             gui.push_all_plan("HBW")
 
+    def test_cards_removed_in_arrange_set_leave_the_set_and_the_projects_for_good(self):
+        def render(card_id, edits=None, style="hybrid", attacks=True, foil=False):
+            return gui.Render(png(card_id), [], "me", holo(card_id) if foil else None)
+        with mock.patch.object(gui.tcg, "TCGLIVE", "extract"), mock.patch.object(gui, "render", side_effect=render):
+            self.push([{"id": A}, {"id": B, "foil": True}, {"id": C}, {"id": D, "foil": True}])
+        (self.set_dir / "CHANGELOG.md").write_text(
+            "# HBW: changelog\n\nChanges from each printed card.\n\n## Bill (base1-91)\n\n- HP: 60 → 70\n\n"
+            "## Pikachu (swsh4-43)\n\n- HP: 60 → 70\n\n## Unchanged\n\n- Larvitar (swsh3-89)\n- Tyranitar (swsh3-88)\n",
+            encoding="utf-8")
+        self.put("Older", "2026-10-01T10:00:00", [A, B], edits={A: {"hp": "190"}, B: {"hp": "70"}})
+        self.put("Newer", "2026-10-02T10:00:00", [B, D], options={B: {"style": "hybrid", "attacks": False}})
+        self.put("Other", "2026-10-03T10:00:00", [A])
+        view = gui.set_order_view("HBW")
+        self.assertEqual({c["key"]: c["projects"] for c in view["cards"]},
+                         {A: ["Other", "Older"], B: ["Newer", "Older"], C: [], D: ["Newer"]}, "the newest first")
+        res = gui.save_set_order("HBW", [D, B, A, C], removed=[B, C])
+        self.assertEqual((sorted(r["key"] for r in res["removed"]), res["changed"], res["job"]), ([B, C], True, None))
+        self.assertEqual(sorted((p["name"], p["cards"]) for p in res["projects"]), [("Newer", 1), ("Older", 1)])
+
+        record = json.loads((self.set_dir / "set.json").read_text(encoding="utf-8"))
+        self.assertEqual([(c["custom"]["source"], c["localId"]) for c in record["cards"]], [(D, "004"), (A, "001")],
+                         "in the order saved, each card at its number")
+        self.assertEqual(gui.saved_order("customhbw"), [D, A])
+        self.assertEqual(sorted(p.name for p in self.set_dir.iterdir() if p.is_dir()), ["001", "004", "foil"])
+        self.assertEqual(list(json.loads((self.set_dir / "foil.json").read_text(encoding="utf-8"))["cards"]), ["004"])
+        self.assertEqual(sorted(p.name for p in (self.set_dir / "foil").iterdir()), ["004-front.webp", "004-wp.webp"])
+        log = (self.set_dir / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertNotIn(B, log)
+        self.assertNotIn(C, log)
+        self.assertIn("## Pikachu (swsh4-43)\n\n- HP: 60 → 70\n\n## Unchanged\n\n- Tyranitar (swsh3-88)\n", log)
+
+        older, newer = (gui.load_project(n)["data"] for n in ("Older", "Newer"))
+        self.assertEqual(([c["id"] for c in older["cards"]], older["edits"]), ([A], {A: {"hp": "190"}}))
+        self.assertEqual(([c["id"] for c in newer["cards"]], newer["options"]), ([D], {}))
+        history = sorted(gui._history_dir(gui.project_file("Older")).glob("*.json"))
+        self.assertTrue(history and B in history[-1].read_text(encoding="utf-8"), "the version before is kept")
+        plan = gui.push_all_plan("HBW")
+        self.assertEqual(([i["id"] for i in plan["items"]], plan["added"], plan["removed"]), ([A, D], [], []),
+                         "no push puts them back")
+
+    def test_a_removal_that_names_a_card_not_in_the_set_or_every_card_is_refused(self):
+        self.push([{"id": A}, {"id": B}])
+        before = (self.set_dir / "set.json").read_bytes()
+        for removed, why in (([M], "not in the set"), ([A, B], "one card at least"), ("abc", "removed: a list"),
+                             ([A, 3], "removed: a list")):
+            with self.subTest(removed=removed), self.assertRaisesRegex(gui.UserError, why):
+                gui.save_set_order("HBW", None, removed=removed)
+        self.assertEqual((self.set_dir / "set.json").read_bytes(), before)
+        self.assertTrue((self.set_dir / "002").is_dir())
+        self.assertEqual(gui.export.changelog_without("## X (a)\n\n- y\n\n## Unchanged\n\n- Z (b)\n- W (c)\n", {"a", "c"}),
+                         "## Unchanged\n\n- Z (b)\n")
+
     def test_over_http_only_a_trusted_browser_gets_the_plan(self):
         server = gui.make_server(0)
         threading.Thread(target=server.serve_forever, daemon=True).start()

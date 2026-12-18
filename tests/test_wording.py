@@ -33,6 +33,10 @@ class FixTerms(unittest.TestCase):
         self.assertEqual(wording.fix_terms("Slowpokemon's items, benches"), "Slowpokemon's Items, benches")
         self.assertEqual(wording.fix_terms("your pokémon's retreat cost"), "your Pokémon's Retreat Cost")
         self.assertEqual(wording.fix_terms("pokémon-gx and pokémon-ex"), "Pokémon-GX and Pokémon-EX")
+        self.assertEqual(wording.fix_terms("an ace spec card, a tag team pokémon, pokémon v, pokemon vstar, v-union"),
+                         "an ACE SPEC card, a TAG TEAM Pokémon, Pokémon V, Pokémon VSTAR, V-UNION")
+        self.assertEqual(wording.fix_terms("except ◇ (prism star) pokémon, pokémon very"),
+                         "except ◇ (Prism Star) Pokémon, Pokémon very")
         self.assertEqual(wording.fix_terms("special conditions, abilities, rule boxes"),
                          "Special Conditions, Abilities, Rule Boxes")
 

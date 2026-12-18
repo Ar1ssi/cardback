@@ -17,7 +17,8 @@ import warnings
 import cv2
 import numpy as np
 
-from . import aceframe, badges, cache, compose, edit, frame, layers, mecompose, modern, oldwindow, tcg, trainerframe
+from . import (aceframe, badges, cache, compose, edit, frame, layers, logo30, lostzone, mecompose, modern, oldwindow,
+               scratch, tcg, trainerframe)
 from . import typeset as ts
 from .imaging import load_rgba, save_rgba
 
@@ -53,13 +54,14 @@ LENT_ATTACKS = {
 PRISM = "◇"
 # A card played either way up (xy10-94 Chaos Tower) prints its other half upside down in the art.
 TWO_WAY = "which way this card faces"
-# Z-Crystals that give a GX attack (sm11-195, sm12-190): the GX rule has no place on the Gen 9 frames either.
+# Z-Crystals that give a GX attack (sm11-195, sm11-203, sm12-190): two switches (zgx.py). "gx" (default on): the attack
+# set as a GX attack in the Sun & Moon GX banner; off, a plain one set as the Technical Machines set theirs. "ace_spec"
+# (default off): the card a Scarlet & Violet ACE SPEC Pokemon Tool (one to a deck, as a GX attack was one to a game)
+# instead of a Gen 9 Pokemon Tool. The card's data holds the attack plain ("GX" off its name, the reminder off its
+# text) and its text as printed (lending "the GX attack"): zgx.worded words it by the switches. TCGdex writes two of
+# the attacks into the card's text (cost, name and damage on a line, the attack's text the next paragraph): taken out
+# of it (gx_attacks).
 GX_ATTACK = "GX attack on this card"
-# Team Flare Hyper Gear (xy4-97 Head Ringer) attaches to the opponent's Pokemon-EX: a rule in its red box that TCGdex
-# leaves out and the Gen 9 Tool pill contradicts.
-HYPER_GEAR = "Team Flare Hyper Gear"
-# Celebrations' Classic Collection reprints each card in its first frame, under ids no scan source maps.
-CLASSIC_SET = "cel25cc"
 POCKET_SERIES = "tcgp"     # Pokemon TCG Pocket: cards that were never printed
 
 # The old card's art inside its rim (x0, y0, x1, y1), per era, measured on 24 prints each (their art differs, their
@@ -118,8 +120,10 @@ BLOCK_ROOM = 70            # px an attack or Ability with a line of text needs
 FOSSIL_HP_SHIFT, HP_GAP = (45, 44), 24
 FOSSIL_GAP, FOSSIL_NAME_TO_BODY = 67, 42      # the effect's first baseline is the Technical Machines'
 FOSSIL_TRACK = (-1.04, -1.4)
-FOSSIL_ABILITY_SIZE = 25.5    # the Ability's text a little larger than on the Pokemon cards (their breaks: 24.9 breaks
-                              # me03-069 a word late)
+# The Ability's text is set as the effect's (size, natural and tightest letter-spacing, paragraph breaks): the line
+# counts of all seven Fossil prints (sv03.5-152/153/154, me03-068/069, sv10.5w-079, sv10.5b-080) and their last lines'
+# widths within 4.3 px (the Pokemon cards' spacing at 25.5 px: 14.1 px, and loose lines letter-spaced 2 px apart).
+FOSSIL_ABILITY_SIZE, FOSSIL_ABILITY_TRACK = BODY_SIZE, (BODY_TRACK, BODY_MIN_TRACK)
 
 # Old rule sentences the Gen 9 pill prints instead (HeartGold SoulSilver and older).
 # The Tool's attach sentence goes only when it restricts nothing (a name may hold a full stop: "EXP.ALL"); the
@@ -153,12 +157,19 @@ UNTYPED_KINDS = (("Stadium", r"another Stadium card comes into play"), ("Support
                  *(("Tool", rule) for rule in TOOL_RULES))
 # Words TCGdex mistypes against the print (ecard2-121 Fighting Cube 01 prints "may"; ecard3-129 names itself).
 TCGDEX_TYPOS = (("That Pokémon my use", "That Pokémon may use"), ("Miracle Plate α", "Miracle Sphere α"))
-# xy4 prints "Team Flare Gear" as a label beside the name; TCGdex runs it into the name.
-NAME_LABEL = r" Team Flare Gear$"
+# xy4 prints "Team Flare Gear" or "Team Flare Hyper Gear" as a label beside the name; TCGdex runs it into the name.
+# Hyper Gear (xy4-97 Head Ringer) attaches to the opponent's Pokemon-EX, a rule in a red box TCGdex leaves out: the
+# card converts as a plain Pokemon Tool, that rule dropped with the label.
+NAME_LABEL = r" Team Flare (?:Hyper )?Gear$"
 # A fossil's or doll's HP when TCGdex gives none but its text does (swsh10-157, xy4-102 "a 30 HP Colorless ...").
 TEXT_HP = r"as if it were an? (\d+)[- ]HP\b"
 TYPES = "Grass|Fire|Water|Lightning|Psychic|Fighting|Darkness|Metal|Fairy|Dragon|Colorless"
 CODE = {name: code for code, name in ts.ENERGY_CODES.items()}
+# A GX attack as TCGdex writes it into a Z-Crystal's text ("ColorlessColorlessColorlessColorless Speeding Skystrike GX
+# 180"); its one-a-game rule, which TCGdex misspells on sm12-190 ("you can't use mote than"); the Z-Crystal's sentence.
+GX_LINE = rf"((?:{TYPES})+) (.+?) GX(?: (\d+[×x+-]?))?"
+GX_ONCE = r"\s*\(You can[’']t use mo\w* than (?:1|one) GX attack in a game\.?\)"
+GX_GIVEN = (r"\bthe GX attack on this card\b", "the attack on this card")
 
 
 # ---------------------------------------------------------------- card data
@@ -263,6 +274,30 @@ def reprint_effect(card_id, name):
     return ""
 
 
+def gx_attacks(raw, attacks):
+    """A Z-Crystal's text and its GX attack made plain: the attack TCGdex writes into the text taken out of it (with the
+    paragraph after it, the attack's text), "GX" off the attack's name, the one-a-game rule off its text, and the card
+    lending "the attack on this card". attacks: TCGdex's own list (sm12-190 gives its attack there). -> (text, attacks)"""
+    paragraphs = [p.strip() for p in re.split(r"\n+", raw) if p.strip()]
+    kept, found = [], [dict(a) for a in attacks]
+    i = 0
+    while i < len(paragraphs):
+        m = re.fullmatch(GX_LINE, paragraphs[i])
+        if not m:
+            kept.append(paragraphs[i])
+            i += 1
+            continue
+        after = paragraphs[i + 1] if i + 1 < len(paragraphs) else ""
+        effect = "" if re.fullmatch(GX_LINE, after) else after
+        found.append({"cost": re.findall(TYPES, m[1]), "name": m[2], "damage": m[3] or "", "effect": effect})
+        i += 2 if effect else 1
+    for a in found:
+        a["name"] = re.sub(r"\s*\bGX$", "", a.get("name") or "")
+        a["effect"] = re.sub(GX_ONCE, "", a.get("effect") or "", flags=re.IGNORECASE).strip()
+        a["damage"] = str(a.get("damage") or "").replace("x", "×")
+    return re.sub(GX_GIVEN[0], GX_GIVEN[1], "\n".join(kept)), found
+
+
 def split_name(name, kind):
     """'Boss's Orders (Giovanni)' -> ("Boss's Orders", "Giovanni"): Supporters print the character at the right."""
     m = re.fullmatch(r"(.+?)\s*\(([^()]+)\)", name)
@@ -272,6 +307,8 @@ def split_name(name, kind):
 
 
 def read_card(card_id):
+    if scratch.is_scratch(card_id):         # made from scratch: a blank Item, the picture uploaded (scratch.py)
+        return scratch.read_card(card_id)
     c = tcg.card(card_id)
     name = c.get("name", "")
     if c.get("category") != "Trainer":
@@ -282,7 +319,7 @@ def read_card(card_id):
     s = tcg.set_info(set_id)
     if (s.get("serie") or {}).get("id") == POCKET_SERIES:
         raise SystemExit(f"{card_id} is {name!r}, a Pokemon TCG Pocket card: there is no printed card to restyle")
-    if set_id == CLASSIC_SET:
+    if set_id in tcg.CLASSIC_SETS:
         raise SystemExit(f"{card_id} is {name!r}, a Classic Collection reprint: restyle the card it reprints")
     rarity = c.get("rarity") or ""
     ace = ACE_RARITY in rarity.lower() and modern.is_modern(card_id)
@@ -290,15 +327,16 @@ def read_card(card_id):
         raise SystemExit(f"{card_id} is a {rarity} print ({name!r}): only regular Trainers, with an art window")
     if PRISM in name or "Prism Star" in name:
         raise SystemExit(f"{card_id} is {name!r}: Prism Star cards have a rule Gen 9 prints no frame for")
-    if name.endswith(HYPER_GEAR):
-        raise SystemExit(f"{card_id} is {name!r}, attached to the opponent's Pokemon-EX: a rule the Gen 9 Tool "
-                         "frame contradicts")
     raw = LENT_RULE if card_id in LENT_ATTACKS else c.get("effect") or ""
     if TWO_WAY in raw:
         raise SystemExit(f"{card_id} is {name!r}, played either way up: its art holds the other way's text")
-    if GX_ATTACK in raw:
-        raise SystemExit(f"{card_id} is {name!r}, which gives a GX attack: the GX rule has no place on the Gen 9 "
-                         "frames")
+    given = c.get("attacks") or []
+    z_crystal = GX_ATTACK in raw          # its GX attack and ACE SPEC switches (zgx.py)
+    if z_crystal:
+        raw, given = gx_attacks(raw, given)
+        raw = re.sub(rf"\b{GX_GIVEN[1]}\b", "the GX attack on this card", raw)   # the text as printed
+        if not given:
+            raise SystemExit(f"{card_id} is {name!r}, which gives a GX attack, but TCGdex gives no attack to read")
     if era(card_id) == "old":
         raise SystemExit(f"{card_id} is {name!r}: no known Trainer layout for set {set_id!r}, so no art window")
     if not raw.strip():
@@ -307,7 +345,7 @@ def read_card(card_id):
     base, character = split_name(printed(re.sub(NAME_LABEL, "", name)), kind)
     attacks = [{"cost": list(a.get("cost") or []), "name": printed(a.get("name")),
                 "damage": str(a.get("damage") or ""), "effect": " ".join(effect_paragraphs(a.get("effect")))}
-               for a in c.get("attacks") or []]
+               for a in given]
     abilities = [{"name": printed(a["name"]), "effect": " ".join(effect_paragraphs(a["effect"]))}
                  for a in c.get("abilities") or [] if a.get("name") and a.get("effect")]
     for a in c.get("abilities") or []:
@@ -315,7 +353,9 @@ def read_card(card_id):
             warnings.warn(f"{card_id}: TCGdex lists a {a.get('type') or 'Ability'} without its name or text: left out")
     if card_id in LENT_ATTACKS:
         attacks = [dict(LENT_ATTACKS[card_id], cost=list(LENT_ATTACKS[card_id]["cost"]))]
-    convert = card_id in ACE_SPEC          # Black & White's: set on the Scarlet & Violet ACE SPEC frame (ace.py)
+    # Black & White's ACE SPEC cards (and any other Trainer made one, edit "ace_spec"): set on the Scarlet & Violet ACE SPEC
+    # frame (ace.py)
+    convert = card_id in ACE_SPEC
     if convert and kind not in aceframe.KINDS:
         raise SystemExit(f"{card_id} is {name!r}: there is no ACE SPEC {kind} frame")
     in_text = re.search(TEXT_HP, raw)
@@ -328,8 +368,21 @@ def read_card(card_id):
         "illustrator": c.get("illustrator") or "", "reg_mark": c.get("regulationMark") or "",
         "set_code": mecompose.set_code(set_id, s),
         "number": mecompose.card_number(c.get("localId", ""), official, s),
-        "year": (s.get("releaseDate") or "")[:4], "rarity": mecompose.rarity_symbol(rarity), "era": era(card_id),
+        # the ACE SPEC frame prints its pink star whatever the old print's rarity (the Z-Crystals were Uncommon)
+        "year": (s.get("releaseDate") or "")[:4], "rarity": "rare" if convert else mecompose.rarity_symbol(rarity),
+        "era": era(card_id),
         "ace": ace, "ace_convert": convert,
+        # a Z-Crystal: its GX attack set as one, and on the ACE SPEC frame or not (zgx.py; edit.py switches them, the
+        # rarity following: the ACE SPEC star, else the print's)
+        **({"gx": True} if z_crystal else {}),
+        # every Trainer set on a Gen 9 frame can be made an ACE SPEC instead (edit "ace_spec", default off): set on the
+        # Scarlet & Violet ACE SPEC frame of its kind (ace.convert_card) with the pink star; off, the print's rarity
+        **({} if ace or convert else {"ace_spec": False, "printed_rarity": mecompose.rarity_symbol(rarity)}),
+        # the 30th Celebration logo: taken off unless the edits keep it (logo30)
+        **({"logo": edit.LOGO_DEFAULT} if logo30.carries(card_id) else {}),
+        # the Lost Zone ribbons round the art window: kept from a Lost Zone print, offered to every Trainer set on the
+        # Gen 9 Trainer frame (an ACE SPEC's frame is its own: lostzone)
+        **({} if ace or convert or z_crystal else {"lost_zone": lostzone.carries(card_id)}),
     }
 
 
@@ -346,8 +399,10 @@ def window(card, scan):
 
 def old_art(card):
     """RGBA 733x1024: the old art, its badges painted out, scaled to cover the Gen 9 window (centred, the overhang
-    cropped); cached."""
-    out = cache.path("art", f"trainer-v{ART_VERSION}-{card['id']}.png")
+    cropped); cached. A card made from scratch: its picture, as its zoom and position place it (scratch.art)."""
+    if card["era"] == scratch.ERA:
+        return scratch.art(card)
+    out = cache.path("art", f"trainer-v{ART_VERSION}-{card['id']}{logo30.tag(card['id'])}.png")
     if out.exists():
         return load_rgba(out)
     scan = tcg.scan(card["id"])
@@ -431,14 +486,14 @@ def lay_paragraphs(paragraphs, k, blank=True, tracking=(BODY_TRACK, BODY_MIN_TRA
         text, types = ts.energy_text(ts.glue_numbers(para[len(BULLET):].lstrip() if option else para))
         marked = iter(types)
         for n, (runs, track) in enumerate(ts.compose_paragraph(text, size, width - indent, *tracking)):
-            count = sum(t.count(ts.ENERGY_MARK) for t, _ in runs)
+            count = sum(ts.marks_in(t) for t, _ in runs)
             out.append((row, runs, track, [next(marked) for _ in range(count)], indent, option and n == 0))
             row += 1
     return out, row
 
 
 def _drop(lines):
-    return SYMBOL_DROP if lines and lines[0][0] == 0 and lines[0][3] else 0
+    return SYMBOL_DROP if lines and lines[0][0] == 0 and any(t != ts.EX for t in lines[0][3]) else 0
 
 
 def draw_lines(canvas, lines, first, k, x=BODY_X, ink=None):
@@ -463,7 +518,7 @@ def body(canvas, card, x=BODY_X, width=BODY_FULL_W, ink=None, dy=0):
     paragraphs = [p for p in card["effect"].split("\n") if p.strip()]
     if card["abilities"]:
         return blocks_body(canvas, card, paragraphs, TM_FIRST_BASE, FOSSIL_GAP, FOSSIL_NAME_TO_BODY, blank=False,
-                           tracking=FOSSIL_TRACK, block_size=FOSSIL_ABILITY_SIZE)
+                           tracking=FOSSIL_TRACK, block_size=FOSSIL_ABILITY_SIZE, block_tracking=FOSSIL_ABILITY_TRACK)
     if card["attacks"]:
         return blocks_body(canvas, card, paragraphs, TM_FIRST_BASE, TM_GAP, TM_NAME_TO_BODY, x=x, width=width,
                            ink=ink)
@@ -480,10 +535,12 @@ def body(canvas, card, x=BODY_X, width=BODY_FULL_W, ink=None, dy=0):
 
 def blocks_body(canvas, card, paragraphs, first_base, gap, name_to_body, blank=True,
                 tracking=(BODY_TRACK, BODY_MIN_TRACK), block_size=compose.BODY_SIZE, x=BODY_X, width=BODY_FULL_W,
-                ink=None):
+                ink=None, block_tracking=None):
     """The effect from a fixed first baseline, then Abilities and attacks set as on the Pokemon cards (badge or
     energy costs, name, damage; text at their size), the first name's cap top gap below the effect's last baseline.
-    x, width, ink: the panel's text column and ink when not the Trainers' (ACE SPEC: narrower, white)."""
+    x, width, ink: the panel's text column and ink when not the Trainers' (ACE SPEC: narrower, white).
+    block_tracking: (natural, tightest) letter-spacing the Abilities' and attacks' text is broken for as a paragraph
+    (a Fossil's Ability); default: line by line, as the Mega Evolution cards' attacks."""
     ink = np.array(frame.DARK_INK, np.float32) if ink is None else ink
     blocks = len(card["abilities"]) + len(card["attacks"])
     for k in SHRINK_STEPS:
@@ -504,11 +561,12 @@ def blocks_body(canvas, card, paragraphs, first_base, gap, name_to_body, blank=T
             t += (name_to_body + pitch * (len(block_lines) - 1) + mecompose.LINE_CAP if block_lines
                   else mecompose.ROW_H) + mecompose.TIGHT_GAP
         return tops, t - mecompose.TIGHT_GAP <= PANEL_BOTTOM
+    spacing = (dict(track=block_tracking[0], min_tracking=block_tracking[1]) if block_tracking
+               else dict(fit_tracking=mecompose.BODY_FIT_TRACK))
     compose.text_block(canvas, {"id": card["id"], "abilities": card["abilities"], "attacks": card["attacks"]},
-                       ink, None, layout=layout, name_to_body=name_to_body,
-                       fit_tracking=mecompose.BODY_FIT_TRACK, cost_r=mecompose.COST_R, cost_dy=TM_COST_DY,
-                       body_size=block_size, dmg_limit=x + width, dx=x - BODY_X,
-                       width=compose.BODY_FULL_W - (BODY_FULL_W - width))
+                       ink, None, layout=layout, name_to_body=name_to_body, cost_r=mecompose.COST_R,
+                       cost_dy=TM_COST_DY, body_size=block_size, dmg_limit=x + width, dx=x - BODY_X,
+                       width=compose.BODY_FULL_W - (BODY_FULL_W - width), **spacing)
     return k
 
 
@@ -530,6 +588,8 @@ def compose_card(card_id, card=None):
     if card.get("ace"):          # its frame is its own: edited in place, not set on a template
         from . import ace
         return ace.compose_card(card_id, card, read_card(card_id))
+    from . import zgx
+    card = zgx.worded(card)              # a Z-Crystal's attack and text as its switches word them
     if card.get("ace_convert"):
         from . import ace
         return ace.convert_card(card_id, card)
@@ -544,7 +604,11 @@ def compose_card(card_id, card=None):
     canvas[..., 3] = trainerframe.corners()
     with layers.kind("frame"):
         layers.record(a[..., 0])
+    if lostzone.keeps(card):                 # the Lost Zone ribbons round the window, under the words
+        lostzone.lay(canvas, "trainer")
     xscale = name_and_character(canvas, card)
-    scale = body(canvas, card)
+    scale = zgx.body(canvas, card) if card.get("gx") and card["attacks"] else body(canvas, card)
     compose.footer(canvas, card, False, rarity=card["rarity"], shift=FOOTER_SHIFT, keyline=False)
+    if logo30.keeps(card):               # set on top, as the print sets it
+        canvas = logo30.put_back(canvas, card_id)
     return canvas, {"card": card, "name_xscale": round(xscale, 3), "body_scale": scale}

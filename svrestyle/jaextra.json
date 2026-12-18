@@ -1,0 +1,25 @@
+{
+  "M-P-169": {
+    "category": "Pokemon",
+    "id": "M-P-169",
+    "illustrator": "Ultimateinudog",
+    "localId": "169",
+    "name": "メガヒードランex",
+    "rarity": "Double Rare",
+    "set": {"cardCount": {"official": 0, "total": 132}, "id": "M-P", "name": "メガ プロモカード"},
+    "dexId": [485],
+    "hp": 300,
+    "types": ["Metal"],
+    "stage": "Basic",
+    "suffix": "EX",
+    "abilities": [{"type": "Ability", "name": "こうみつどアーマー",
+                   "effect": "このポケモンのHPがまんたんの状態なら、このポケモンが相手のポケモンから受けるワザのダメージは「-60」される。"}],
+    "attacks": [{"cost": ["Metal", "Metal", "Metal"], "name": "ギガンティックプレス", "damage": 140,
+                 "effect": "次の自分の番、このポケモンの「ギガンティックプレス」のダメージは「+140」される。"}],
+    "weaknesses": [{"type": "Fire", "value": "x2"}],
+    "resistances": [{"type": "Grass", "value": "-30"}],
+    "retreat": 4,
+    "regulationMark": "J",
+    "legal": {"standard": true, "expanded": false}
+  }
+}

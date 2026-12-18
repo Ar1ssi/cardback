@@ -263,6 +263,75 @@ class InPlace(unittest.TestCase):
             out = foil.build_modern("me02-013", card, np.full((H, W, 4), 255, np.float32), {}, card)
         np.testing.assert_array_equal(foil.card_space(out["base"][1]), printed)
 
+    def test_scarlet_violet_ex_double_rare_takes_mega_ex_foil(self):
+        from unittest import mock
+        card = {"id": "sv05-104", "family": "ex", "type": "Fire", "prefix": "", "name": "Charizard ex", "hp": "330",
+                "stage": 2, "evolves_from": "Charmeleon", "portrait": "", "abilities": [], "retreat": 2,
+                "attacks": [{"cost": ["Fire"], "name": "Burning Darkness", "damage": "180", "effect": ""}],
+                "weakness": {"type": "Water", "value": "x2"}, "resistance": None}
+        sun = {"_f": "SunPillar", "_s": "TPCi/Cards3D/HoloFoil/SunPillar", "_cc": "TEX_SouthernCross"}
+        with mock.patch.object(foil, "printings", return_value={"base": sun, "reverse": None}),                 mock.patch.object(foil, "plate", return_value=np.full((H, W), 180, np.float32)),                 mock.patch.object(foil, "modern_front", return_value=None),                 mock.patch.object(foil, "texture", return_value=None):
+            out = foil.build_modern("sv05-104", card, np.full((H, W, 4), 255, np.float32), {}, card)
+        self.assertEqual(out["base"][0], ("TPCi/Cards3D/HoloFoil/SvUltra", "MAT_Cards3D_SvUltra", None))
+
+
+class GXEtch(unittest.TestCase):
+    """A full-art GX's etch after its words were set again (foil.etch_gx): the old words' white goes (filled from the
+    hatching round it), the new words are white to their keyline, a new badge black, new icons ringed as the print's
+    own. LaMa is stood in for (the hatching's mean)."""
+
+    @staticmethod
+    def etch(n=512):
+        yy, xx = np.mgrid[:n, :n]
+        hatch = np.where(((xx + yy) // 2) % 2 == 0, 30, 220).astype(np.uint8)     # the art's hatching
+        return np.dstack([hatch, hatch, hatch, np.full_like(hatch, 255)])
+
+    @staticmethod
+    def to_tex(y, x, n=512):
+        k = n / 1024
+        return int(round(y * k)), int(round((x + tcg.BLEED_X) * k))
+
+    def run_etch(self, etch, off, drawn, icons=None):
+        from unittest import mock
+        grey = lambda img, where: np.where(where, 125.0, img).astype(np.float32)
+        with mock.patch.object(foil, "_grey_inpainted", side_effect=grey):
+            return foil.etch_gx(etch, off, drawn, icons)
+
+    def test_old_words_go_new_words_are_white(self):
+        etch = self.etch()
+        old = box(600, 616, 200, 400) > 0                          # an old line of words: white in the etch
+        y0, x0 = self.to_tex(600, 200)
+        y1, x1 = self.to_tex(616, 400)
+        etch[y0:y1, x0:x1, :3] = 255
+        new = glyphs(700, 716, 200, 300)
+        out = self.run_etch(etch, old, {"text": new})
+        y, x = self.to_tex(608, 300)
+        self.assertLess(out[y, x, 0], 200)                         # the old word: filled, not white
+        y, x = self.to_tex(708, 203)                               # on a new stroke and its keyline
+        self.assertGreater(out[y, x, 0], 240)
+        self.assertEqual(out[0, 0, 3], 255)                        # the alpha as it was
+        far = self.to_tex(200, 600)
+        self.assertEqual(out[far[0], far[1], 0], etch[far[0], far[1], 0])   # the rest as printed
+
+    def test_a_new_badge_is_black_and_icons_take_the_print_s_rings(self):
+        etch = self.etch()
+        yy, xx = np.mgrid[:512, :512]
+        cy, cx = self.to_tex(500, 71)                              # (card px landing on whole etch px)
+        rings = np.where((np.hypot(yy - cy, xx - cx) // 2) % 2 == 0, 0, 255)       # the print's icon: rings
+        inside = np.hypot(yy - cy, xx - cx) <= 10
+        etch[inside, :3] = rings[inside, None]
+        icons = np.hypot(*np.mgrid[:H, :W] - np.array([500, 71])[:, None, None]) <= 22.6
+        badge = box(640, 666, 40, 200)
+        icon = (np.hypot(*np.mgrid[:H, :W] - np.array([760, 113])[:, None, None]) <= 20.6).astype(np.float32)
+        out = self.run_etch(etch, np.zeros((H, W), bool), {"badge": badge, "icon": icon}, icons)
+        y, x = self.to_tex(653, 120)
+        self.assertLess(out[y, x, 0], 5)                           # the badge: black
+        ny, nx = self.to_tex(760, 113)
+        disc = np.hypot(*np.mgrid[-8:9, -8:9]) <= 8
+        got = out[ny - 8:ny + 9, nx - 8:nx + 9, 0].astype(float)[disc]
+        want = etch[cy - 8:cy + 9, cx - 8:cx + 9, 0].astype(float)[disc]
+        self.assertGreater(np.corrcoef(got, want)[0, 1], 0.8)      # its rings, set there
+
 
 def box(y0, y1, x0, x1, value=1.0):
     out = np.zeros((H, W), np.float32)

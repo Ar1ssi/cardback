@@ -16,6 +16,7 @@ from . import trainerframe as tf
 from .imaging import dilate
 
 KINDS = ("Item", "Tool", "Stadium")
+SHARED_FROM = "Item"       # the kind whose copyright strip every kind takes (template)
 
 # Shrouded Fable, Stellar Crown, Surging Sparks and Prismatic Evolutions.
 POOL = {
@@ -45,7 +46,15 @@ def _ink(rgb):
 
 def template(kind):
     """RGBA float32 733x1024: the kind's ACE SPEC frame with nothing printed on it; alpha 0 in the art window."""
-    return tf.build(kind, POOL, ZONES, _ink, f"ace-template-{kind}.png")
+    out = tf.build(kind, POOL, ZONES, _ink, f"ace-template-{kind}.png")
+    if kind != SHARED_FROM:
+        # The copyright strip is flat pink, which tf._fill (bridging from silver) cannot fill: with only two Stadium
+        # prints every pixel under their line is inked on both, and was left black. It is the same pink, pixel for
+        # pixel, on every kind's prints, so it is the Items' (twelve prints).
+        x0, y0, x1, y1 = tf.COPYRIGHT
+        out = out.copy()
+        out[y0:y1, x0:x1] = tf.build(SHARED_FROM, POOL, ZONES, _ink, f"ace-template-{SHARED_FROM}.png")[y0:y1, x0:x1]
+    return out
 
 
 def build_all():

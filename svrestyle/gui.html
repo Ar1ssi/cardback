@@ -48,6 +48,10 @@
   .palette { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
   .palette .energy { opacity: .85; }
   .palette .energy:hover { opacity: 1; transform: scale(1.08); }
+  .palette .energy.picked { opacity: 1; outline: 2px solid var(--accent); outline-offset: 1px; }
+  .palette .energy:disabled { opacity: .25; cursor: default; transform: none; }
+  .palette .either { height: 26px; }
+  .palette .either.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
   .badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--chip); color: var(--muted); font-weight: 600; }
   .preview { position: sticky; top: 70px; }
   .preview img { width: 100%; max-width: var(--card-w); display: block; margin: 0 auto; border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
@@ -72,6 +76,26 @@
   .setlist .row.dragging { opacity: 0.45; }
   .setlist .row.drop-above { box-shadow: inset 0 2px 0 var(--accent); }
   .setlist .row.drop-below { box-shadow: inset 0 -2px 0 var(--accent); }
+  .arrange { scroll-behavior: auto; overscroll-behavior: contain; flex: 1 1 auto; min-height: 160px; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 6px;
+             padding: 6px; display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; align-content: start; }
+  .arrange .none { grid-column: 1 / -1; color: var(--muted); font-size: 12px; padding: 2px; }
+  .atile { position: relative; display: flex; flex-direction: column; gap: 1px; padding: 3px; font-size: 11px; line-height: 1.2;
+           border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: grab; user-select: none; }
+  .atile img { width: 100%; aspect-ratio: 600 / 825; border-radius: 4px; background: var(--bg); object-fit: cover; pointer-events: none; }
+  .atile .nm { font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .atile .sub { color: var(--muted); }
+  .atile .pos { position: absolute; top: 5px; left: 5px; padding: 0 4px; border-radius: 4px; background: rgba(0,0,0,.6); color: #fff; font-size: 10px; }
+  .atile.sel { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
+  .atile.dragging { opacity: .4; }
+  .atile.drop-before::before, .atile.drop-after::after { content: ""; position: absolute; top: 0; bottom: 0; width: 3px;
+    border-radius: 2px; background: var(--accent); pointer-events: none; }
+  .atile.drop-before::before { left: -5px; }
+  .atile.drop-after::after { right: -5px; }
+  .atile.moved .pos { background: var(--accent); color: var(--accent-ink); }
+  .atile.gone { background: var(--err-bg); border-style: dashed; border-color: var(--err-ink); }
+  .atile.gone img { opacity: .3; filter: grayscale(1); }
+  .atile.gone .nm { text-decoration: line-through; color: var(--err-ink); }
+  .atile.gone .pos { background: var(--err-ink); color: var(--err-bg); }
   .rowmenu { position: fixed; z-index: 10; min-width: 150px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); }
   .rowmenu button { display: block; width: 100%; border: 0; border-radius: 5px; background: transparent; text-align: left; padding: 6px 10px; }
   .rowmenu button:hover:not([disabled]), .rowmenu button:focus-visible { background: var(--chip); }
@@ -152,16 +176,65 @@
   #changes { margin: 0; padding-left: 18px; }
   #changes li { margin: 2px 0; }
   .changed-count { color: var(--accent); }
+  /* the simulator's rules engine: the card's check under the preview, and a session's progress in the dock */
+  .engine { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; font-size: 13px; background: var(--panel); }
+  .engine ul { margin: 4px 0; padding-left: 18px; }
+  .engine .why { color: var(--muted); }
+  .engine.gap { border-color: var(--warn-ink); }
+  #engineDock { position: fixed; right: 14px; bottom: 14px; z-index: 5; width: min(540px, calc(100vw - 28px)); max-height: 78vh;
+                display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+                box-shadow: 0 8px 28px rgba(0, 0, 0, .25); font-size: 12px; }
+  #engineDock .head { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  #engineDock .head b { flex: 1 1 auto; font-size: 13px; }
+  #engineDock .phase { padding: 6px 10px; color: var(--muted); }
+  #engineDock .steps { display: flex; gap: 4px; padding: 0 10px 6px; flex-wrap: wrap; }
+  #engineDock .steps span { padding: 1px 6px; border-radius: 8px; background: var(--chip); color: var(--muted); }
+  #engineDock .steps span.now { background: var(--accent); color: var(--accent-ink); }
+  #engineDock .steps span.past { color: var(--ink); }
+  #engineLog { list-style: none; margin: 0; padding: 4px 10px 8px; overflow: auto; flex: 1 1 auto; min-height: 60px; }
+  #engineLog li { padding: 1px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #engineLog li .t { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
+  #engineLog li.phase { font-weight: 600; margin-top: 4px; }
+  #engineLog li.tool { color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
+  #engineLog li.warn { color: var(--warn-ink); }
+  #engineLog li.error { color: var(--err-ink); font-weight: 600; }
+  #engineLog li.result { font-weight: 600; }
+  #engineLog li.sub { padding-left: 14px; }
+  /* the session as a chat: what it says on the left, the user's messages on the right, steps and tool calls between */
+  #engineLog { display: flex; flex-direction: column; min-height: 140px; }
+  #engineLog li { align-self: stretch; }
+  #engineLog li.say { align-self: flex-start; max-width: 92%; background: var(--chip); border-radius: 10px 10px 10px 2px; padding: 5px 9px; margin: 3px 0; font-size: 13px; }
+  #engineLog li.say.sub { background: transparent; border: 1px dashed var(--line); margin-left: 14px; }
+  #engineLog li.user { align-self: flex-end; max-width: 85%; background: var(--accent); color: var(--accent-ink); border-radius: 10px 10px 2px 10px; padding: 5px 9px; margin: 3px 0; font-size: 13px; }
+  #engineLog li.user .t, #engineLog li.say .t { display: none; }
+  #engineLog li.phase { text-align: center; color: var(--muted); font-weight: 600; margin: 6px 0 2px; }
+  #engineDock.notools #engineLog li.tool { display: none; }
+  #engineDock .opts { display: flex; gap: 12px; padding: 0 10px 4px; color: var(--muted); }
+  #engineDock .opts label { display: flex; gap: 4px; align-items: center; margin: 0; cursor: pointer; }
+  #engineYours { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-top: 1px solid var(--warn-ink); background: var(--panel); color: var(--warn-ink); }
+  #engineYours[hidden] { display: none; }
+  #engineYours span { flex: 1 1 auto; }
+  #engineChat { display: flex; gap: 6px; align-items: flex-end; padding: 6px 10px; border-top: 1px solid var(--line); margin: 0; }
+  #engineChat textarea { flex: 1 1 auto; resize: vertical; min-height: 34px; max-height: 30vh; font: inherit; font-size: 13px; }
+  #engineDock.small .opts, #engineDock.small #engineChat, #engineDock.small #engineYours { display: none; }
+  #engineDock .foot { display: flex; gap: 6px; align-items: center; justify-content: flex-end; padding: 6px 10px; border-top: 1px solid var(--line); }
+  #engineDock .foot .status { flex: 1 1 auto; }
+  #engineDock.small #engineLog, #engineDock.small .steps { display: none; }
   [hidden] { display: none !important; }
+  #artCanvas { display: block; width: 100%; height: auto; border-radius: 8px; background: #6b6766; touch-action: none; cursor: default; outline: none; }
+  #artCanvas:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+  .arttools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 10px; }
 </style>
 </head>
 <body>
 <header>
   <h1>Card Restyle</h1>
-  <input id="cardId" type="text" placeholder="TCGdex id, e.g. swsh6-99 or sm10-19" style="max-width: 280px" aria-label="Card id">
+  <input id="cardId" type="text" placeholder="TCGdex id, e.g. swsh6-99, sm10-19 or Japanese M6-080" style="max-width: 280px" aria-label="Card id">
   <button id="loadBtn" class="primary">Load card</button>
   <label class="tight" style="margin:0"><button id="importBtn" type="button">Import custom set…</button></label>
   <input id="setFile" type="file" accept=".json,application/json" hidden>
+  <button id="scratchBtn" type="button" title="Make a Trainer card from scratch: pick a picture for its art, then type its name, kind and text">New Trainer from image…</button>
+  <input id="scratchFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
   <span class="project" role="group" aria-label="Project">
     <button id="newProjectBtn" type="button" title="Start a new, empty project (the one open stays saved)">New</button>
     <select id="projectSel" aria-label="Saved projects"><option value="">Saved projects…</option></select>
@@ -175,6 +248,7 @@
   <span id="status" class="status" role="status"></span>
   <span id="saved" class="status"></span>
   <span id="viewers" class="status" hidden></span>
+  <button id="arrangeBtn" type="button" hidden title="Arrange the order a set lists its cards in on ptcg-sim and the site, by hand">Arrange set</button>
   <button id="pushAllBtn" type="button" class="primary" hidden title="Push every saved project, merged into one set, to ptcg-sim: shows what would change first">Push all</button>
 </header>
 
@@ -186,12 +260,35 @@
   </div>
   <p id="pushAllSummary" class="status" role="status"></p>
   <div id="pushAllList" class="planlist"></div>
+  <label style="display:flex; gap:6px; align-items:center; margin:8px 0"><input id="pushAllExAgain" type="checkbox"> Render every ex card again (the new ex holo), not only the ones listed</label>
   <p class="dlg-foot">
     <span class="hint">Every saved project, merged: a card in several projects comes from the newest one. Cards already in the set keep their numbers.</span>
     <span>
       <button id="pushAllCloseBtn" type="button">Close</button>
       <button id="pushAllSendBtn" type="button" class="primary" disabled title="Writes exactly this list into ptcg-sim. Shift+click renders every card again, not only the ones listed.">Push to ptcg-sim</button>
       <button id="pushAllPublishBtn" type="button" disabled hidden title="Push to ptcg-sim, then upload the set to the site's bucket. Shift+click renders every card again.">Push and publish to site</button>
+    </span>
+  </p>
+</dialog>
+
+<dialog id="arrangeDlg" class="wide" aria-labelledby="arrangeTitle">
+  <h2 id="arrangeTitle">Arrange a set's card order</h2>
+  <div class="addrow">
+    <input id="arrangeCode" type="text" maxlength="5" placeholder="Set code, 2–5 capitals (HB)" aria-label="Set code to arrange" autocomplete="off" style="max-width: 200px">
+    <button id="arrangeLoadBtn" type="button" class="small">Load</button>
+    <input id="arrangeFind" type="text" placeholder="Find: name or number" aria-label="Find cards in the set" autocomplete="off" style="max-width: 260px">
+    <button id="arrangeStdBtn" type="button" class="small" title="Put every card back in the standard order (type, evolution line, Trainers, Energy); Save to keep it">Standard order</button>
+    <button id="arrangeRevertBtn" type="button" class="small" title="Back to the order the set has now">Undo changes</button>
+  </div>
+  <p id="arrangeSummary" class="status" role="status"></p>
+  <div id="arrangeGrid" class="arrange"></div>
+  <div id="arrangeMenu" class="rowmenu" role="menu" tabindex="-1" hidden></div>
+  <p class="dlg-foot">
+    <span class="hint">Drag a card before or after another. Click selects, Ctrl+click adds, Shift+click a range: dragging moves the selection. Right click: to the top, bottom, or next to the selection, or remove from the set (Delete key: the selection); Save removes them. Cards added later land where the standard order puts them.</span>
+    <span>
+      <button id="arrangeCloseBtn" type="button">Close</button>
+      <button id="arrangeSaveBtn" type="button" disabled title="Keep this order: ptcg-sim lists the set in it at once, and every later push follows it; cards marked for removal leave the set and the projects that list them">Save</button>
+      <button id="arrangePublishBtn" type="button" class="primary" disabled hidden title="Save, then upload the set to the site's bucket (nothing is rendered)">Save and publish</button>
     </span>
   </p>
 </dialog>
@@ -244,6 +341,10 @@
         <button id="publishSetBtn" type="button" class="small" disabled hidden title="Type a set code first">Publish to site</button>
         <button id="cancelSetBtn" type="button" class="small" hidden title="Stop the send or publish that is running: nothing changes before the files are written; a publish stops uploading and the site keeps its copy">Cancel</button>
       </div>
+      <div id="engineRow" class="addrow" hidden>
+        <label style="display:flex; gap:6px; align-items:center; margin:0" title="After a Send or Publish, the cards whose text is new to the set are checked in the simulator's rules engine; what it may not run is handed to a Claude Code session that tests it there, makes the engine run it and opens a pull request to the simulator's main branch for you to merge"><input id="engineAuto" type="checkbox" checked> Teach the engine new card text</label>
+        <button id="engineListBtn" type="button" class="small" title="Check every card in the list in the simulator's rules engine (nothing is changed)">Check the list in the engine</button>
+      </div>
       <div class="addrow">
         <input id="addIds" type="text" placeholder="Add cards: TCGdex ids, e.g. sv10.5b-001, swsh5-92" aria-label="Card ids to add">
         <button id="addBtn" type="button" class="small">Add</button>
@@ -269,8 +370,14 @@
           <div data-special><label for="name">Name</label><input id="name" type="text"></div>
           <div class="narrow" data-noenergy><label for="hp">HP</label><input id="hp" type="text" inputmode="numeric"></div>
           <div class="narrow" id="typeBox"><label for="typeSel">Type</label><select id="typeSel"></select></div>
+          <div class="narrow" id="type2Box" title="A dual-type Pokémon, set the way XY's Steam Siege set Volcanion-EX: both icons in the name bar, the frame split along a slant (the first type left, the second right)"><label for="type2Sel">Second type</label><select id="type2Sel"></select></div>
         </div>
-        <p class="hint" id="typeHint">Regular Pokémon (one Prize), Pokémon V restyled as ex and Mega Evolution ex can change type: the frame, the name-bar icon and the text colour follow. Attack costs, weakness and resistance stay as they are: <button id="followBtn" type="button" class="small" title="The card's own type's Energy in costs and text becomes the new type's, and it takes the weakness and resistance most of the new type's cards print (Dragon: none)">Follow the type</button> changes them as the new type's cards print them.</p>
+        <p class="hint" id="jaHint" hidden></p>
+        <p class="hint" id="typeHint">Regular Pokémon (one Prize), Pokémon V restyled as ex and Mega Evolution ex can change type: the frame, the name-bar icon and the text colour follow. A second type makes the card dual-type: both icons in the name bar, the frame split between the two types along a slant (each side printed as its type prints it, Darkness's white words too). Attack costs, weakness and resistance stay as they are: <button id="followBtn" type="button" class="small" title="The card's own type's Energy in costs and text becomes the new type's, and it takes the weakness and resistance most of the new type's cards print (Dragon: none). A dual-type card follows its first type.">Follow the type</button> changes them as the new type's cards print them (a dual-type card: its first type's).</p>
+        <p class="hint" id="vHint" hidden>A Pokémon V kept a V is edited on its print: only what you change is taken off and set again as Sword &amp; Shield prints it (its name, HP, abilities, attacks, weakness, resistance and retreat; its V logo follows the name). It keeps its V rule (2 Prize cards) as printed and plays as a Pokémon V; its Stage sets its tab (BASIC as printed, or Stage 1 or 2 with the pre-evolution's portrait and an “Evolves from” strip, as Sword &amp; Shield Stage cards print them). A type change recolours a regular print's name bar (its letters and grain kept; the name turns white on Darkness, black from it) and the type colour at the bottom of the card, behind the attacks and round the weakness row, rule box and footer (the illustrator and number turn white on Darkness, black from it), and swaps its type icon; a full art, alternate art, Shiny Vault or Secret Rare, whose frame carries no type colour, swaps its icon only. Its holofoil is the print's own, following the edits. Untick “Keep it a Pokémon V” to restyle it as a Scarlet &amp; Violet ex again.</p>
+        <p class="hint" id="vmaxHint" hidden>A Pokémon VMAX is kept as printed and edited on its print: only what you change is taken off and set again as Sword &amp; Shield prints it (its name, HP, abilities, attacks, weakness, resistance and retreat; its VMAX logo follows the name). It keeps its VMAX stage box, "Evolves from … V" strip, Gigantamax / Dynamax tag and VMAX rule (3 Prize cards) as printed, and plays as a Pokémon VMAX. A type change swaps the name bar's type icon only (the art carries no type colour; Fairy, which no VMAX prints, uses the Sun &amp; Moon icon). Its holofoil is the print's own, following the edits: what is set again is cut out of the foil and etched as the print does its own text and icons; a type change leaves the foil as printed.</p>
+        <p class="hint" id="vstarHint" hidden>A Pokémon VSTAR is kept as printed and edited on its print: only what you change is taken off and set again as Sword &amp; Shield prints it (its name, HP, abilities, attacks, VSTAR Power, weakness, resistance and retreat; its VSTAR logo follows the name). Its VSTAR Power is the last Ability or the last attack (choose which above the Abilities), set in the VSTAR Power panel, the other blocks over the art above it. The panel keeps its height when the new text fits it; a short panel grows to the tall one the prints use for longer VSTAR Powers when it does not (the blocks above move up with it), and on a Secret Rare, whose panel is its own rainbow or gold, the text is set smaller instead. It keeps its VSTAR tab, the V's portrait, its “Evolves from … V” strip and VSTAR rule (2 Prize cards) as printed, and plays as a Pokémon VSTAR. A type change swaps the name bar's type icon only. Its holofoil is the print's own, following the edits.</p>
+        <p class="hint" id="gxHint" hidden>A Pokémon-GX is kept as printed and edited on its print: only what you change is taken off and set again as Sun &amp; Moon prints it (its name, HP, abilities, attacks, weakness, resistance and retreat; no second type). Its GX attack is the attack whose name ends in GX: it is set in the GX banner, its text in blue under it; rename it without GX and the banner goes. A type change recolours the name bar, its icon and the band round the rule box (the footer's words turn white on Darkness, dark from it); a full art, rainbow, gold, Shiny Vault or Ultra Beast print, whose frame carries no type colour, swaps its name bar's type icon only. Its Stage sets the tab (Basic, Stage 1, Stage 2), and a Stage card's octagon portrait and "Evolves from" strip as Sun &amp; Moon prints them (made Basic, they come off and the art under them is rebuilt; a TAG TEAM stays Basic). Its holofoil is the print's own, following the edits: what is set again is cut out of the foil as the print cuts its text.</p>
         <div class="row" data-trainer>
           <div class="narrow"><label for="kindSel">Trainer type</label>
             <select id="kindSel"><option value="Item">Item</option><option value="Supporter">Supporter</option><option value="Stadium">Stadium</option><option value="Tool">Pokémon Tool</option></select></div>
@@ -287,19 +394,47 @@
           <div id="effectWording" class="wording"></div></div>
         <p class="hint" data-energy data-special>One paragraph per line. {G} {R} {W} {L} {P} {F} {D} {M} {N} {C} print as energy symbols. Click an energy to add it to what the card provides (up to three icons in the name bar); click an icon to remove it.</p>
         <p class="hint" data-trainer>One paragraph per line. The Trainer type's rule is printed by the frame, so leave it out of the text. {G} {R} {W} {L} {P} {F} {D} {M} {N} {C} print as energy symbols. HP: only fossils and dolls played as Pokémon (they print it at the right of the name and get their Ability under the text); an attack makes the card a Technical Machine.</p>
-        <div class="row" data-pokemon>
+        <div data-trainer data-scratch>
+          <label for="artCanvas">Picture in the art window <span id="artSize" class="status"></span></label>
+          <canvas id="artCanvas" tabindex="0" aria-label="Picture editor: drag the picture to move it, drag a handle to resize it, Shift keeps its proportions"></canvas>
+          <div class="arttools">
+            <button id="artFill" type="button" class="small" title="Scale the picture to cover the whole window, centred">Fill window</button>
+            <button id="artFit" type="button" class="small" title="Scale the picture to fit inside the window, centred (white round it)">Fit inside</button>
+            <button id="artActual" type="button" class="small" title="The picture at its own size, one pixel to a pixel, centred">1:1</button>
+            <label style="display:flex; gap:6px; align-items:center; margin:0" title="Nearest neighbour keeps every pixel sharp (pixel art); unticked, the picture is scaled smoothly"><input id="artNearest" type="checkbox"> Nearest neighbour</label>
+          </div>
+          <div class="row">
+            <div class="narrow"><label for="regMark">Reg. mark</label><input id="regMark" type="text" maxlength="1" placeholder="I"></div>
+            <div class="narrow"><label for="cardSetCode">Set code</label><input id="cardSetCode" type="text" maxlength="5" placeholder="none"></div>
+            <div class="narrow"><label for="cardNumber">Number</label><input id="cardNumber" type="text" maxlength="12" placeholder="001/100"></div>
+            <div class="narrow"><label for="raritySel">Rarity</label>
+              <select id="raritySel"><option value="common">Common ●</option><option value="uncommon">Uncommon ◆</option><option value="rare">Rare ★</option></select></div>
+          </div>
+          <p class="hint">Made from scratch: drag the picture to move it, drag a corner or edge handle to resize it (stretching it freely), and hold Shift while resizing to keep its proportions, scaled by nearest neighbour. Ctrl + mouse wheel (or a pinch) resizes it about the pointer; arrow keys move it 1 px (Shift: 10 px). The bright rectangle is the art window; what lies outside it is cut off, and window left bare prints white. Every word is what you type. The footer prints the regulation mark, set code, number and rarity you give (left empty, they are left off). The picture stays on this server; the original view shows it as uploaded.</p>
+        </div>
+        <div class="row" data-pokemon data-stagerow>
           <div class="narrow"><label for="stageSel">Stage</label>
-            <select id="stageSel"><option value="0">Basic</option><option value="1">Stage 1</option><option value="2">Stage 2</option><option value="3">Mega</option></select></div>
+            <select id="stageSel"><option value="0">Basic</option><option value="1">Stage 1</option><option value="2">Stage 2</option><option value="3">Mega</option><option value="4">Tera</option></select></div>
           <div data-stage><label for="evolves_from">Evolves from</label><input id="evolves_from" type="text"></div>
           <div data-stage><label for="portrait">Portrait from card (optional)</label><input id="portrait" type="text" placeholder="found by name"></div>
         </div>
-        <label data-pokemon style="display:flex; gap:6px; align-items:center" title="When 1 of your Pokémon becomes a Mega Evolution Pokémon, your turn ends."><input id="megaRule" type="checkbox"> Mega Evolution rule (XY's rule, set as Gen 9 sets Tera's: a panel under the "Evolves from" strip, the Mega badge its label)</label>
-        <p class="hint" data-stage data-pokemon>The portrait is the pre-evolution's picture from a Scarlet &amp; Violet or Mega Evolution card that evolves from it. Name a card id to choose: a Stage card gives its portrait, any other card the middle of its art.</p>
+        <label data-pokemon data-nogx style="display:flex; gap:6px; align-items:center" title="When 1 of your Pokémon becomes a Mega Evolution Pokémon, your turn ends."><input id="megaRule" type="checkbox"> Mega Evolution rule (XY's rule, set as Gen 9 sets Tera's: a panel under the "Evolves from" strip, the Mega badge its label)</label>
+        <label id="logoBox" hidden style="display:flex; gap:6px; align-items:center" title="The Pikachu face with “30” on its cheeks that 30th Celebration cards print over their art (a Pikachu Rare: the big one behind its attack)"><input id="keepLogo" type="checkbox"> Keep the 30th Celebration logo (left off, it is taken off: the frame under it is set again and the art rebuilt)</label>
+        <label id="medallionBox" hidden style="display:flex; gap:6px; align-items:center" title="The Trainer's portrait in a silver ring that Trainer's Pokémon (Steven's Metagross ex, Cynthia's Garchomp ex…) print over their art's lower right corner"><input id="removeMedallion" type="checkbox"> Remove the Trainer's medallion (the frame under it is set again and the art rebuilt)</label>
+        <label id="lostZoneBox" hidden style="display:flex; gap:6px; align-items:center" title="The blue, pink and purple ribbons Lost Origin's Lost Zone cards (Comfey, Sableye, Mirage Gate…) print round their art window, under the card's words. A card made from one of those prints has them on unless you untick it."><input id="lostZone" type="checkbox"> Lost Zone ribbons round the art</label>
+        <label id="zGxBox" hidden style="display:flex; gap:6px; align-items:center" title="The attack this Z-Crystal lends set as a GX attack, in the Sun &amp; Moon GX banner the print sets it in: its name with the GX logo, its text in blue ending with the one-GX-attack-a-game reminder, the card's text lending “the GX attack”. Plays as a GX attack (one a game). Unticked: a plain attack, set as a Technical Machine's."><input id="zGx" type="checkbox"> GX attack (in the GX banner)</label>
+        <label id="zAceBox" hidden style="display:flex; gap:6px; align-items:center" title="Make this Trainer an ACE SPEC card: set on the Scarlet &amp; Violet ACE SPEC frame of its kind (pink, the ACE SPEC banners down its sides and the one-ACE-SPEC-to-a-deck rule; name and text in white, the pink ACE SPEC star) instead of the Gen 9 Trainer frame. Item, Pokémon Tool or Stadium only: there is no ACE SPEC Supporter."><input id="zAce" type="checkbox"> ACE SPEC (the ACE SPEC frame)</label>
+        <label id="keepVBox" hidden style="display:flex; gap:6px; align-items:center" title="Unticked, a Pokémon V is restyled as a Scarlet &amp; Violet ex. Ticked, it stays the Pokémon V it is printed as (2 Prize cards) and is edited on its own print: only what you change is taken off and set again as Sword &amp; Shield prints it."><input id="keepV" type="checkbox"> Keep it a Pokémon V (edited on its print, not restyled as ex)</label>
+        <label id="makeExBox" hidden style="display:flex; gap:6px; align-items:center" title="An Illustration Rare (a one-Prize full art) set in the frame Special Illustration Rare ex print over their art, its own name bar kept: the name with the ex logo, the Pokémon ex rule box in place of the flavour text, two gold stars; its holofoil its own, the ex frame's laid on. It plays as an ex (2 Prize cards); its HP stays as printed unless you change it."><input id="makeEx" type="checkbox"> Make it a Pokémon ex (Special Illustration Rare ex frame)</label>
+        <p class="hint" data-stage data-pokemon data-nogx>The portrait is the pre-evolution's picture from a Scarlet &amp; Violet or Mega Evolution card that evolves from it. Name a card id to choose: a Stage card gives its portrait, any other card the middle of its art.</p>
+        <p class="hint" data-stage data-vstage>A Pokémon V at Stage 1 or 2 is set as Sword &amp; Shield Stage cards are: STAGE 1 or STAGE 2 on its tab, the pre-evolution's portrait box under it and the "Evolves from" strip under the name bar. The portrait is the box of a Sword &amp; Shield card that evolves from it; without one, its Pokémon HOME render in the box. Name a card id to choose: a Sword &amp; Shield Stage card gives its box, any other card its portrait or the middle of its art.</p>
+        <p class="hint" data-stage data-gxstage>The portrait is the pre-evolution's picture from a Sun &amp; Moon card that evolves from it (every print of the era sets the same octagon); without one, its Pokémon HOME render on the octagon's disc. Name a card id to choose: a Sun &amp; Moon Stage card gives its octagon, any other card its portrait or the middle of its art.</p>
         <div data-restyle data-special><label for="illustrator">Illustrator</label><input id="illustrator" type="text"></div>
         <div data-me><label for="flavor">Flavour text</label><textarea id="flavor" rows="2"></textarea></div>
       </section>
 
       <section data-noenergy>
+        <label id="vstarPowerBox" hidden style="display:flex; gap:6px; align-items:center" title="A Pokémon VSTAR sets one block in its VSTAR Power panel: its last Ability or its last attack. The others are set over the art above the panel."><span style="white-space:nowrap">VSTAR Power:</span> <select id="vstarPower"><option value="ability">the last Ability</option><option value="attack">the last attack</option></select></label>
         <h2><span>Abilities</span><button id="addAbility" class="small">+ Ability</button></h2>
         <div id="abilities"></div>
       </section>
@@ -307,7 +442,7 @@
       <section data-noenergy>
         <h2><span>Attacks</span><button id="addAttack" class="small">+ Attack</button></h2>
         <div id="attacks"></div>
-        <p class="hint">Click an energy below an attack to add it to the cost; click a cost symbol to remove it. Damage: a number, optionally followed by +, × or −. In text, {G} {R} {W} {L} {P} {F} {D} {M} {N} {C} print as energy symbols.</p>
+        <p class="hint">Click an energy below an attack to add it to the cost; click a cost symbol to remove it. <b>Either…</b> then two energies adds a hybrid symbol: cut on its diagonal (first type top-left, second bottom-right), an Energy of either type pays it. Damage: a number, optionally followed by +, × or −. In text, {G} {R} {W} {L} {P} {F} {D} {M} {N} {C} print as energy symbols.</p>
       </section>
 
       <section data-pokemon>
@@ -366,7 +501,7 @@
 
   <div class="preview">
     <div id="errors"></div>
-    <div id="placeholder" class="placeholder">Load a card by its TCGdex id, or import a custom-set export.<br><br>Pokémon V become Scarlet &amp; Violet ex cards; regular Sun &amp; Moon and Sword &amp; Shield Pokémon become Mega Evolution cards. Scarlet &amp; Violet and Mega Evolution cards are edited in place. Older Trainers (Items, Supporters, Stadiums, Pokémon Tools) become Scarlet &amp; Violet Trainers.</div>
+    <div id="placeholder" class="placeholder">Load a card by its TCGdex id, or import a custom-set export.<br><br>Pokémon V become Scarlet &amp; Violet ex cards; Pokémon-GX are kept as printed, their type changeable; regular Sun &amp; Moon and Sword &amp; Shield Pokémon become Mega Evolution cards. Scarlet &amp; Violet and Mega Evolution cards are edited in place. Older Trainers (Items, Supporters, Stadiums, Pokémon Tools) become Scarlet &amp; Violet Trainers. Japanese cards load by their set and number (M6-080, or a Limitless scan's name such as M6_80_R_JP.png) and come out in English: one printed in English with the same art is that English card; another is set in English on its own print.</div>
     <div class="cardrow">
       <div class="cardcol">
         <div id="viewbar" class="viewbar" hidden>
@@ -391,8 +526,36 @@
       </section>
     </div>
     <div id="warnings"></div>
+    <div id="engineCard" class="engine" hidden></div>
   </div>
 </main>
+
+<aside id="engineDock" hidden aria-labelledby="engineTitle">
+  <div class="head" id="engineHead" title="Click to fold or unfold">
+    <b id="engineTitle">Engine</b><span id="engineBadge" class="badge"></span>
+  </div>
+  <div class="phase" id="enginePhase" role="status"></div>
+  <div class="steps" id="engineSteps"></div>
+  <div class="opts">
+    <label title="When the session ends a turn it waits for you: reply, or Go on to let it finish and open the pull request. Sending a message turns this on for that session"><input id="engineHold" type="checkbox"> Wait for me</label>
+    <label title="Show every file the session reads and command it runs, not only what it says"><input id="engineTools" type="checkbox" checked> Tool calls</label>
+  </div>
+  <ol id="engineLog" aria-live="polite"></ol>
+  <div id="engineYours" hidden>
+    <span>The session finished its turn and is waiting for you. Reply below, or let it finish.</span>
+    <button id="engineGoBtn" type="button" class="small primary" title="The session finishes its run; the job checks its commits and opens the pull request">Go on</button>
+  </div>
+  <form id="engineChat" autocomplete="off">
+    <textarea id="engineMsg" rows="2" placeholder="Message the session (Enter sends, Shift+Enter: new line)" aria-label="Message to the engine session" disabled></textarea>
+    <button id="engineSendBtn" type="submit" class="small primary" disabled>Send</button>
+  </form>
+  <div class="foot">
+    <span id="engineFoot" class="status"></span>
+    <button id="engineTeachBtn" type="button" class="small primary" hidden>Test them in the engine</button>
+    <button id="engineCancelBtn" type="button" class="small" hidden title="Stop the session: work it committed stays on its branch">Cancel</button>
+    <button id="engineCloseBtn" type="button" class="small">Hide</button>
+  </div>
+</aside>
 
 <script>
 "use strict";
@@ -405,6 +568,7 @@ const state = {
   setCards: [],
   renderTimer: null,
   renderSeq: 0,
+  rendersOut: 0,          // renders asked of the server and not answered yet
   lastPng: null,
   plates: {},             // "base" | "reverse" -> {url: plate PNG data URL, mask: canvas, alpha = plate}
   foilInfo: null,         // /api/render's foil answer for the card shown
@@ -445,7 +609,11 @@ function el(tag, attrs = {}, ...children) {
   for (const c of children) n.append(c);
   return n;
 }
-const icon = (type) => el("img", { src: `/api/icon/${encodeURIComponent(type)}.png`, alt: type, title: type });
+// (?v=: the server's run. An address that carries it is kept by the browser for good, so an icon is fetched once, not
+// at every redraw of the editor; a server started again gives other addresses.)
+const icon = (type) => el("img", { src: `/api/icon/${encodeURIComponent(type)}.png${state.meta && state.meta.boot ? `?v=${state.meta.boot}` : ""}`, alt: costName(type), title: costName(type) });
+// A hybrid cost symbol ("Fire|Water": either type's Energy pays it) read out as "Fire or Water".
+const costName = (type) => String(type).split("|").join(" or ");
 
 function status(text) { $("status").textContent = text || ""; }
 function showError(text) {
@@ -547,12 +715,36 @@ async function loadCard(id) {
   showError(""); status(`Loading ${id}…`);
   try {
     const data = await (await api(`/api/card?id=${encodeURIComponent(id)}`)).json();
+    id = data.id || id;            // a Japanese card's id (ja-M6-080), or the English card printing its art
     state.current = data;
+    engineSeq += 1;                // the engine line is the card's: the next render checks this one
+    $("engineCard").hidden = true;
     if (!state.edits[id]) state.edits[id] = structuredClone(data.card);
-    if (!state.options[id]) state.options[id] = { style: "hybrid", attacks: true };
+    // edits saved before a 30th Celebration card's logo could come off: it is off (the server reads them so too)
+    if ("logo" in data.card && !("logo" in state.edits[id])) state.edits[id].logo = data.card.logo;
+    // edits saved before a Trainer's medallion could come off: it is kept, as printed
+    if ("medallion" in data.card && !("medallion" in state.edits[id])) state.edits[id].medallion = data.card.medallion;
+    // edits saved before an Illustration Rare could be made ex: kept as printed, the box offered
+    if ("make_ex" in data.card && !("make_ex" in state.edits[id])) state.edits[id].make_ex = data.card.make_ex;
+    // edits saved before a Pokémon V could be kept a V: restyled as ex, as it was made then
+    if ("keep_v" in data.card && !("keep_v" in state.edits[id])) state.edits[id].keep_v = data.card.keep_v;
+    // edits saved before the Lost Zone ribbons could be set: a Lost Zone print's card keeps them, others have none
+    if ("lost_zone" in data.card && !("lost_zone" in state.edits[id])) state.edits[id].lost_zone = data.card.lost_zone;
+    // a Z-Crystal's edits saved before its switches (zgx.py): as the card reads by default (a GX attack, Tool frame)
+    for (const k of ["gx", "ace_spec"]) if (k in data.card && !(k in state.edits[id])) state.edits[id][k] = data.card[k];
+    // a Pokémon-GX's edits saved before its print could be edited (made when GX cards were restyled as ex, or only
+    // its type): the card as printed, its type kept (the server reads them so too, edit._apply_gx)
+    if (data.layout === "gx" && !state.edits[id].gx_edits)
+      state.edits[id] = { ...structuredClone(data.card), ...("type" in data.card && state.edits[id].type ? { type: state.edits[id].type } : {}) };
+    // a Pokémon-GX's edits saved before its Stage could be edited: its Stage as printed (gxstage.py)
+    if (data.layout === "gx")
+      for (const k of ["stage", "evolves_from", "portrait"])
+        if (k in data.card && !(k in state.edits[id])) state.edits[id][k] = data.card[k];
+    if (!state.options[id]) state.options[id] = { style: defaultStyle(data), attacks: true };
     $("cardId").value = id;
     if (!state.setCards.some((c) => c.id === id)) {
-      state.setCards.push({ id, name: data.name, layout: data.layout, ...(data.layout === "trainer" ? { gen9: data.gen9, ace: data.ace } : {}) });
+      state.setCards.push({ id, name: data.scratch ? state.edits[id].name || data.name : data.name, layout: data.layout,
+        ...(data.layout === "trainer" ? { gen9: data.gen9, ace: data.ace } : {}), ...(data.scratch ? { scratch: true } : {}) });
       drawSet();
     }
     fillForm();
@@ -560,17 +752,33 @@ async function loadCard(id) {
     autosave();
     status("");
     await renderNow();
+    if (data.note) status(data.note);
   } catch (e) { status(""); showError(e.message); }
 }
 
+// a Trainer made ACE SPEC or not: there is no ACE SPEC Supporter, so a Supporter's box is off and greyed
+function drawAceSpec() {
+  const supporter = $("kindSel").value === "Supporter";
+  $("zAce").disabled = supporter;
+  if (supporter && $("zAce").checked) { $("zAce").checked = false; $("zAce").dispatchEvent(new Event("change")); }
+  // a Trainer made from scratch: its typed rarity is not printed on the ACE SPEC frame (the pink star is)
+  $("raritySel").disabled = !!(state.current && state.current.scratch) && $("zAce").checked && !$("zAceBox").hidden;
+  $("zAceBox").title = supporter ? "There is no ACE SPEC Supporter: change the Trainer type to Item, Pokémon Tool or Stadium to make it ACE SPEC." : $("zAceBox").dataset.title || ($("zAceBox").dataset.title = $("zAceBox").title);
+}
+
 function fillForm() {
-  const { layout, name, id, gen9 } = state.current;
+  const { name, id, gen9 } = state.current;
   const card = state.edits[id];
+  const layout = viewLayout();
   $("editor").hidden = false;
   $("layoutBadge").textContent = { ex: "→ Scarlet & Violet ex", me: "→ Mega Evolution", modern: "edited in place",
+    gx: "Pokémon-GX, kept as printed", vmax: "Pokémon VMAX, kept as printed", v: "Pokémon V, kept as printed",
+    vstar: "Pokémon VSTAR, kept as printed",
+    xymega: "XY Mega → Mega Evolution ex",
     energy: card.frame === "print" ? "Energy, kept as printed"
       : card.energy === "basic" ? "→ Mega Evolution Basic Energy" : "→ Mega Evolution Special Energy",
     trainer: state.current.ace ? "ACE SPEC, name, text and illustrator edited in place"
+      : (card.ace_spec ?? state.current.ace_convert) ? "→ Scarlet & Violet ACE SPEC"
       : gen9 ? "Trainer, set again" : "→ Scarlet & Violet Trainer" }[layout];
   $("cardTitle").textContent = `${id} · ${name}`;
   showFor(layout);
@@ -578,24 +786,86 @@ function fillForm() {
   $("kindSel").value = card.kind || "Item";
   $("kindSel").disabled = !!state.current.ace;      // an ACE SPEC card keeps its own tab and rule pill
   drawKind();
+  if (state.current.scratch) fillScratch(card);
   $("frameSel").value = card.frame || "regular";
   $("basicFrameSel").value = card.frame === "gold" ? "gold" : "basic";
   drawProvides();
-  // a type the editor may change: regular Pokémon, Pokémon V restyled as ex, Mega ex (a Scarlet & Violet ex keeps its frame)
-  $("typeBox").hidden = $("typeHint").hidden = !("type" in card) || layout === "energy";
+  // a type the editor may change: regular Pokémon, Pokémon V restyled as ex, Mega ex, a GX print (its frame
+  // recoloured, or its icon swapped) (a Scarlet & Violet ex keeps its frame); a GX takes no second type
+  $("typeBox").hidden = $("type2Box").hidden = $("typeHint").hidden = !("type" in card) || layout === "energy";
+  if (keptPrint(layout)) $("type2Box").hidden = $("typeHint").hidden = true;
+  $("gxHint").hidden = layout !== "gx";
+  $("vmaxHint").hidden = layout !== "vmax";
+  $("vstarHint").hidden = layout !== "vstar";
+  $("vstarPowerBox").hidden = !("vstar_power" in card);   // a Pokémon VSTAR: which block is its VSTAR Power
+  $("vstarPower").value = card.vstar_power || "attack";
+  $("vHint").hidden = layout !== "v";
+  const ja = state.current.japanese;     // a Japanese card: where its English came from (japanese.py)
+  $("jaHint").hidden = !ja;
+  if (ja) $("jaHint").textContent = `Japanese card ${ja.id} (${ja.set}, ${ja.name}), set in English: ` +
+    (ja.counterpart ? `its card text as the English card ${ja.counterpart} prints it` : "its card text translated") +
+    (ja.translated.length ? ` (machine-translated by Claude: ${ja.translated.join(", ")}; check the wording)` : "") +
+    ". The original view shows the Japanese print.";
+  $("logoBox").hidden = !("logo" in card);            // a 30th Celebration card: its logo kept or taken off
+  $("keepLogo").checked = !!card.logo;
+  $("medallionBox").hidden = !("medallion" in card);  // a Trainer's Pokémon printing its Trainer's medallion
+  $("removeMedallion").checked = card.medallion === false;
+  $("makeExBox").hidden = !("make_ex" in card);      // a Scarlet & Violet Illustration Rare: made ex or kept as printed
+  $("makeEx").checked = !!card.make_ex;
+  $("keepVBox").hidden = !("keep_v" in card);        // a Pokémon V: restyled as ex, or kept a V (vedit.py)
+  $("keepV").checked = !!card.keep_v;
+  $("lostZoneBox").hidden = !("lost_zone" in card) || layout === "v";   // a frame the ribbons can go round the art of (not a V kept as printed)
+  $("lostZone").checked = !!card.lost_zone;
+  $("zGxBox").hidden = !("gx" in card);              // a Z-Crystal: its GX attack, and the ACE SPEC frame (zgx.py)
+  $("zGx").checked = !!card.gx;
+  $("zAceBox").hidden = !("ace_spec" in card);
+  $("zAce").checked = !!card.ace_spec;
+  drawAceSpec();
   if ("type" in card) $("typeSel").value = card.type;
-  if (layout !== "energy") {                  // an Energy card has no stage, weakness, retreat, abilities or attacks
-    $("stageSel").value = String(card.stage || 0);
-    drawStage();
-    $("megaRule").checked = !!card.mega_rule;
+  if ("type" in card && layout !== "energy" && !keptPrint(layout)) drawType2(card.type2 || "");
+  // an Energy card has no stage, weakness, retreat, abilities or attacks; a GX print no rule (gxedit.py) and its tab
+  // reads Basic, Stage 1 or Stage 2 alone (gxstage.py; a TAG TEAM's, a VMAX's not at all)
+  if (layout !== "energy") {
+    for (const o of $("stageSel").options) o.hidden = o.disabled = keptPrint(layout) && Number(o.value) > 2;
+    if (!keptPrint(layout)) {
+      $("stageSel").value = String(card.stage || 0);
+      drawStage();
+      $("megaRule").checked = !!card.mega_rule;
+      $("style").value = state.options[id].style;
+      $("showAttacks").value = state.options[id].attacks ? "1" : "0";
+    } else if ("stage" in card) {
+      $("stageSel").value = String(card.stage || 0);
+      drawStage();
+    }
     setSide("weak", card.weakness, "×2");
-    setSide("res", card.resistance, "-30");
+    setSide("res", card.resistance, "-30");     // every card's resistance -30 (tcg.RESISTANCE_DEFAULT), a GX's too
     drawRetreat();
-    $("style").value = state.options[id].style;
-    $("showAttacks").value = state.options[id].attacks ? "1" : "0";
     drawBlocks();
   }
   drawChanges();
+}
+
+// A card kept as printed and edited on its print: a Pokémon-GX (gxedit.py), a Pokémon VMAX (vmaxedit.py), a Pokémon
+// VSTAR (vstaredit.py) or a Pokémon V kept a V (vedit.py).
+const keptPrint = (layout) => layout === "gx" || layout === "vmax" || layout === "vstar" || layout === "v";
+
+// A Pokémon VSTAR's VSTAR Power: ["ability" | "attack", its index], the last block of the kind its vstar_power names
+// (the other kind's last when it has none of that; vstaredit.power_of), or null on any other card.
+function vstarPower(card) {
+  if (!("vstar_power" in card)) return null;
+  const kind = card.vstar_power === "ability" ? "ability" : "attack";
+  for (const k of [kind, kind === "ability" ? "attack" : "ability"]) {
+    const list = k === "ability" ? card.abilities : card.attacks;
+    if (list.length) return [k, list.length - 1];
+  }
+  return null;
+}
+
+// The layout the loaded card is edited in: its own, but a Pokémon V restyled as ex whose "Keep it a Pokémon V" switch
+// is on is kept as printed ("v": the server sets it on its print, vedit.py).
+function viewLayout(id = state.current && state.current.id, layout = state.current && state.current.layout) {
+  const card = state.edits[id] || {};
+  return layout === "ex" && card.keep_v ? "v" : layout;
 }
 
 // A node shows when every data-* layout mark on it holds for the card loaded.
@@ -603,15 +873,245 @@ function showFor(layout) {
   const energy = state.edits[state.current.id] || {};
   const kind = energy.energy;                    // "basic" | "special" on an Energy card
   const fixed = layout === "energy" && (kind === "basic" || energy.frame === "print");   // nothing to edit
-  const holds = { me: layout === "me", ex: layout === "ex", restyle: layout !== "modern",
+  const print = keptPrint(layout);               // a Pokémon-GX or VMAX kept as printed, edited on its print: no rule
+  const gxStage = layout === "gx" && "stage" in energy;    // a GX's Stage (gxstage.py): not a TAG TEAM's
+  const vStage = layout === "v";                           // a V kept a V's Stage (vstage.py)
+  const holds = { me: layout === "me", ex: layout === "ex" || layout === "xymega", restyle: layout !== "modern" && !print,
     pokemon: layout !== "trainer" && layout !== "energy", trainer: layout === "trainer",
-    energy: layout === "energy", noenergy: layout !== "energy", special: layout !== "energy" || !fixed,
+    energy: layout === "energy", noenergy: layout !== "energy", nogx: !print,
+    stagerow: !print || gxStage || vStage, gxstage: gxStage, vstage: vStage,
+    special: layout !== "energy" || !fixed,
     basic: fixed, effect: layout === "trainer" || (layout === "energy" && (!fixed || "effect" in energy)),
     basicframe: layout === "energy" && kind === "basic" && energy.frame !== "print",
+    scratch: !!state.current.scratch,           // a Trainer made from scratch (scratch.py): its picture and footer
     foil: true };
+  state.holds = holds;
   document.querySelectorAll("[data-me], [data-ex], [data-restyle], [data-pokemon], [data-trainer], [data-foil], " +
-    "[data-energy], [data-noenergy], [data-special], [data-basic], [data-basicframe], [data-effect]").forEach((n) =>
-    (n.hidden = !Object.keys(holds).every((k) => !(k in n.dataset) || holds[k])));
+    "[data-energy], [data-noenergy], [data-special], [data-basic], [data-basicframe], [data-effect], [data-nogx], " +
+    "[data-stagerow], [data-gxstage], [data-vstage], [data-scratch]").forEach((n) => (n.hidden = !holdsFor(n)));
+}
+
+// Whether every data-* layout mark on a node holds for the card loaded (showFor's).
+const holdsFor = (n) => Object.keys(state.holds || {}).every((k) => !(k in n.dataset) || state.holds[k]);
+
+// A Trainer made from scratch (scratch.py): where its picture sits, and its footer.
+function fillScratch(card) {
+  $("artNearest").checked = card.art_smooth === false;
+  artEditor.open(state.current.id);
+  $("regMark").value = card.reg_mark || "";
+  $("cardSetCode").value = card.set_code || "";
+  $("cardNumber").value = card.number || "";
+  $("raritySel").value = card.rarity || "common";
+}
+
+function readScratch(card) {
+  card.art_smooth = !$("artNearest").checked;      // (the box is set by the picture editor itself)
+  card.reg_mark = $("regMark").value.trim().toUpperCase();
+  card.set_code = $("cardSetCode").value.trim().toUpperCase();
+  card.number = $("cardNumber").value.trim();
+  card.rarity = $("raritySel").value;
+  // the list names the card by the name typed (it has no printed name to go by)
+  const entry = state.setCards.find((c) => c.id === state.current.id);
+  const name = card.name.trim() || "New Trainer";
+  if (entry && entry.name !== name) { entry.name = name; state.current.name = name; drawSet(); }
+}
+
+// The picture editor of a Trainer made from scratch: the art window (617 x 385 px, as the card prints it) with room
+// round it; the picture's box (card.art_box: left, top, width, height in window px) is dragged to move it and resized
+// by its 8 handles, freely (stretching it), or with Shift held keeping the picture's own proportions and switching to
+// nearest-neighbour scaling. Every change is an edit like any other (changed(): saved, and rendered after a pause).
+const artEditor = (() => {
+  const WIN_W = 617, WIN_H = 385, PAD = 130, HANDLE = 7, MIN = 4;
+  const canvas = () => $("artCanvas");
+  let id = null, img = null, drag = null;
+  const card = () => (id && state.edits[id]) || null;
+  const nat = () => (img && img.naturalWidth ? [img.naturalWidth, img.naturalHeight] : null);
+  const r2 = (v) => Math.round(v * 100) / 100;
+
+  function open(cardId) {
+    const c = canvas();
+    c.width = WIN_W + 2 * PAD; c.height = WIN_H + 2 * PAD;
+    if (cardId === id && img) { draw(); return; }
+    id = cardId; img = new Image();
+    img.onload = () => { if (id === cardId) draw(); };
+    img.src = `/api/original/${encodeURIComponent(cardId)}.png`;
+    draw();
+  }
+
+  function handles(b) {
+    const [l, t, w, h] = b, xs = [l, l + w / 2, l + w], ys = [t, t + h / 2, t + h];
+    return [["nw", 0, 0], ["n", 1, 0], ["ne", 2, 0], ["e", 2, 1], ["se", 2, 2], ["s", 1, 2], ["sw", 0, 2], ["w", 0, 1]]
+      .map(([k, i, j]) => ({ k, x: xs[i] + PAD, y: ys[j] + PAD }));
+  }
+
+  function draw() {
+    const c = canvas(), ctx = c.getContext("2d"), cd = card();
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(PAD, PAD, WIN_W, WIN_H);
+    if (!cd || !cd.art_box) return;
+    const [l, t, w, h] = cd.art_box;
+    $("artSize").textContent = nat() ? `${nat()[0]} × ${nat()[1]} px shown at ${Math.round(w)} × ${Math.round(h)}` : "";
+    if (nat()) {
+      ctx.imageSmoothingEnabled = cd.art_smooth !== false;
+      ctx.globalAlpha = 0.35;                                   // what the window cuts off, dimmed
+      ctx.drawImage(img, l + PAD, t + PAD, w, h);
+      ctx.globalAlpha = 1;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(PAD, PAD, WIN_W, WIN_H); ctx.clip();
+      ctx.drawImage(img, l + PAD, t + PAD, w, h);
+      ctx.restore();
+    }
+    ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 2;
+    ctx.strokeRect(PAD - 1, PAD - 1, WIN_W + 2, WIN_H + 2);
+    ctx.setLineDash([6, 4]); ctx.strokeStyle = "#e0464b"; ctx.lineWidth = 1.5;
+    ctx.strokeRect(l + PAD, t + PAD, w, h);
+    ctx.setLineDash([]);
+    for (const p of handles(cd.art_box)) {
+      ctx.fillStyle = "#fff"; ctx.strokeStyle = "#c01a20"; ctx.lineWidth = 1.5;
+      ctx.fillRect(p.x - HANDLE, p.y - HANDLE, 2 * HANDLE, 2 * HANDLE);
+      ctx.strokeRect(p.x - HANDLE, p.y - HANDLE, 2 * HANDLE, 2 * HANDLE);
+    }
+  }
+
+  // pointer position in canvas px (the canvas is drawn smaller than its own size)
+  function at(e) {
+    const c = canvas(), r = c.getBoundingClientRect();
+    return [(e.clientX - r.left) * (c.width / r.width), (e.clientY - r.top) * (c.height / r.height)];
+  }
+
+  function hit(x, y) {
+    const cd = card();
+    if (!cd || !cd.art_box) return null;
+    const c = canvas(), grab = HANDLE + 4 * (c.width / c.getBoundingClientRect().width);
+    for (const p of handles(cd.art_box)) if (Math.abs(x - p.x) <= grab && Math.abs(y - p.y) <= grab) return p.k;
+    const [l, t, w, h] = cd.art_box;
+    return x >= l + PAD && x <= l + w + PAD && y >= t + PAD && y <= t + h + PAD ? "move" : null;
+  }
+
+  const CURSORS = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize",
+    s: "ns-resize", e: "ew-resize", w: "ew-resize", move: "move" };
+
+  function set(box, nearest) {
+    const cd = card();
+    cd.art_box = box.map(r2);
+    if (nearest && cd.art_smooth !== false) { cd.art_smooth = false; $("artNearest").checked = true; }
+    draw();
+    changed();
+  }
+
+  // the box resized by its handle k to the pointer (x, y in window px); keep: the picture's proportions
+  function resized(start, k, x, y, keep) {
+    let [l, t, w, h] = start;
+    let r = l + w, b = t + h;
+    if (k.includes("w")) l = Math.min(x, r - MIN);
+    if (k.includes("e")) r = Math.max(x, l + MIN);
+    if (k.includes("n")) t = Math.min(y, b - MIN);
+    if (k.includes("s")) b = Math.max(y, t + MIN);
+    let nw = r - l, nh = b - t;
+    if (!keep || !nat()) return [l, t, nw, nh];
+    const ratio = nat()[0] / nat()[1];
+    const corner = k.length === 2;
+    if (corner) {                                    // the larger pull wins, the opposite corner stays put
+      if (nw / ratio > nh) nh = nw / ratio; else nw = nh * ratio;
+    } else if (k === "e" || k === "w") nh = nw / ratio; else nw = nh * ratio;
+    // anchored at the opposite side / corner; an edge handle keeps the other axis centred
+    const cx = start[0] + start[2] / 2, cy = start[1] + start[3] / 2;
+    const L = k.includes("w") ? start[0] + start[2] - nw : k.includes("e") ? start[0] : cx - nw / 2;
+    const T = k.includes("n") ? start[1] + start[3] - nh : k.includes("s") ? start[1] : cy - nh / 2;
+    return [L, T, nw, nh];
+  }
+
+  function down(e) {
+    if (e.button !== 0 || !card()) return;
+    const [x, y] = at(e), k = hit(x, y);
+    if (!k) return;
+    e.preventDefault();
+    canvas().focus();
+    drag = { k, x, y, box: [...card().art_box] };
+    try { canvas().setPointerCapture(e.pointerId); } catch (_) {}     // (moves outside the canvas still follow)
+  }
+
+  function move(e) {
+    const [x, y] = at(e);
+    if (!drag) { canvas().style.cursor = CURSORS[hit(x, y)] || "default"; return; }
+    const dx = x - drag.x, dy = y - drag.y, b = drag.box;
+    if (drag.k === "move") set([b[0] + dx, b[1] + dy, b[2], b[3]], false);
+    else set(resized(b, drag.k, x - PAD, y - PAD, e.shiftKey), e.shiftKey);
+  }
+
+  function up(e) {
+    if (!drag) return;
+    drag = null;
+    try { canvas().releasePointerCapture(e.pointerId); } catch (_) {}
+  }
+
+  // Ctrl + wheel (a trackpad's pinch too) resizes about the pointer, keeping the box's shape; the wheel alone scrolls
+  // the page as anywhere else
+  function wheel(e) {
+    const cd = card();
+    if (!cd || !cd.art_box || !e.ctrlKey) return;
+    e.preventDefault();
+    const [x, y] = at(e), [l, t, w, h] = cd.art_box;
+    const k = Math.exp(-Math.sign(e.deltaY) * 0.06);
+    if (Math.min(w, h) * k < MIN) return;
+    const px = x - PAD, py = y - PAD;
+    set([px - (px - l) * k, py - (py - t) * k, w * k, h * k], false);
+  }
+
+  function key(e) {
+    const cd = card(), steps = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    if (!cd || !cd.art_box || !steps[e.key]) return;
+    e.preventDefault();
+    const n = e.shiftKey ? 10 : 1, [l, t, w, h] = cd.art_box;
+    set([l + steps[e.key][0] * n, t + steps[e.key][1] * n, w, h], false);
+  }
+
+  // Fill: cover the window; Fit: inside it; 1:1: the picture's own size. All centred, the picture's proportions kept.
+  function preset(kind) {
+    if (!card() || !nat()) return;
+    const [pw, ph] = nat();
+    const k = kind === "actual" ? 1 : (kind === "fill" ? Math.max : Math.min)(WIN_W / pw, WIN_H / ph);
+    set([(WIN_W - pw * k) / 2, (WIN_H - ph * k) / 2, pw * k, ph * k], false);
+  }
+
+  function wire() {
+    const c = canvas();
+    c.addEventListener("pointerdown", down);
+    c.addEventListener("pointermove", move);
+    c.addEventListener("pointerup", up);
+    c.addEventListener("pointercancel", up);
+    c.addEventListener("wheel", wheel, { passive: false });
+    c.addEventListener("keydown", key);
+    $("artFill").addEventListener("click", () => preset("fill"));
+    $("artFit").addEventListener("click", () => preset("fit"));
+    $("artActual").addEventListener("click", () => preset("actual"));
+    $("artNearest").addEventListener("change", () => { changed(); draw(); });
+  }
+
+  return { open, wire, draw };
+})();
+
+// The picture for a new Trainer made from scratch: at most SCRATCH_SIDE px a side (the server keeps no more), sent as
+// PNG, or as JPEG when the PNG would be too big to send.
+const SCRATCH_SIDE = 2400, SCRATCH_MAX_BYTES = 5.5 * 1024 * 1024;
+async function newScratch(file) {
+  showError("");
+  status("Uploading the picture…");
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const k = Math.min(1, SCRATCH_SIDE / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * k));
+    canvas.height = Math.max(1, Math.round(bitmap.height * k));
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    let image = canvas.toDataURL("image/png");
+    if (image.length * 0.75 > SCRATCH_MAX_BYTES) image = canvas.toDataURL("image/jpeg", 0.95);
+    const data = await (await api("/api/scratch", { image })).json();
+    status("");
+    await loadCard(data.id);
+  } catch (e) { status(""); showError(`Could not make a Trainer from that picture: ${e.message}`); }
 }
 
 function drawKind() {
@@ -633,7 +1133,7 @@ function drawProvides() {
 }
 
 function drawStage() {
-  document.querySelectorAll("[data-stage]").forEach((n) => (n.hidden = $("stageSel").value === "0"));
+  document.querySelectorAll("[data-stage]").forEach((n) => (n.hidden = $("stageSel").value === "0" || !holdsFor(n)));
 }
 
 function setSide(prefix, side, fallback) {
@@ -671,24 +1171,55 @@ function textInput(obj, key, label, multiline, kind) {
   return [el("label", { for: id }, label), input, el("div", { class: "wording" }, ...tools)];
 }
 
+// An attack's energy palette. "Either…" then two energies adds one hybrid cost symbol ("Fire|Water"): one icon, the
+// first type top-left and the second bottom-right, paid by an Energy of either type. Colorless cannot be half of one.
+function costPalette(cost, limit, redraw) {
+  let hybrid = false, first = null;
+  const buttons = new Map();
+  const either = el("button", { class: "small either", type: "button", "aria-pressed": "false",
+    title: "A hybrid cost: pick two energies, the symbol is cut on its diagonal (first top-left, second bottom-right) and either type's Energy pays it",
+    onclick: () => { hybrid = !hybrid; first = null; mark(); } }, "Either…");
+  function mark() {
+    either.classList.toggle("on", hybrid);
+    either.setAttribute("aria-pressed", String(hybrid));
+    either.textContent = !hybrid ? "Either…" : first ? `${first} or…` : "Pick 2";
+    for (const [t, b] of buttons) {
+      b.classList.toggle("picked", t === first);
+      b.disabled = hybrid && (t === "Colorless" || t === first);
+    }
+  }
+  const pick = (t) => {
+    if (cost.length >= limit) return;
+    if (!hybrid) { cost.push(t); redraw(); changed(); return; }
+    if (first === null) { first = t; mark(); return; }
+    cost.push(`${first}|${t}`); redraw(); changed();
+    hybrid = false; first = null; mark();
+  };
+  return el("div", { class: "palette" }, ...state.meta.energy.map((t) => {
+    const b = el("button", { class: "energy", title: `Add ${t}`, "aria-label": `Add ${t}`, onclick: () => pick(t) }, icon(t));
+    buttons.set(t, b);
+    return b;
+  }), either);
+}
+
 function drawBlocks() {
   const card = state.edits[state.current.id];
   const lim = state.meta.limits;
+  const power = vstarPower(card);          // a Pokémon VSTAR's VSTAR Power block: labelled so
   $("abilities").replaceChildren(...card.abilities.map((a, i) => el("div", { class: "block" },
-    el("div", { class: "block-head" }, `Ability ${i + 1}`, blockTools(card.abilities, i, drawBlocks)),
+    el("div", { class: "block-head" }, power && power[0] === "ability" && power[1] === i ? "VSTAR Power (Ability)"
+      : `Ability ${i + 1}`, blockTools(card.abilities, i, drawBlocks)),
     ...textInput(a, "name", "Name"), ...textInput(a, "effect", "Text", true, "ability"))));
   $("addAbility").disabled = card.abilities.length >= lim.abilities;
 
   $("attacks").replaceChildren(...card.attacks.map((a, i) => {
     const cost = el("div", { class: "cost", "aria-label": "Energy cost" });
     const drawCost = () => cost.replaceChildren(...(a.cost.length ? a.cost.map((t, k) =>
-      el("button", { class: "energy", title: `Remove ${t}`, "aria-label": `Remove ${t}`,
+      el("button", { class: "energy", title: `Remove ${costName(t)}`, "aria-label": `Remove ${costName(t)}`,
         onclick: () => { a.cost.splice(k, 1); drawCost(); changed(); } }, icon(t)))
       : [el("span", { class: "empty" }, "No cost")]));
     drawCost();
-    const palette = el("div", { class: "palette" }, ...state.meta.energy.map((t) =>
-      el("button", { class: "energy", title: `Add ${t}`, "aria-label": `Add ${t}`,
-        onclick: () => { if (a.cost.length >= lim.cost) return; a.cost.push(t); drawCost(); changed(); } }, icon(t))));
+    const palette = costPalette(a.cost, lim.cost, drawCost);
     const m = /^(\d*)([+×x\-−]?)$/.exec(a.damage || "") || ["", "", ""];
     const num = el("input", { type: "number", min: 0, max: 9999, step: 10, placeholder: "—", "aria-label": "Damage" });
     num.value = m[1];
@@ -698,7 +1229,8 @@ function drawBlocks() {
     const setDamage = () => { a.damage = num.value ? num.value + suffix.value : ""; changed(); };
     num.addEventListener("input", setDamage); suffix.addEventListener("change", setDamage);
     return el("div", { class: "block" },
-      el("div", { class: "block-head" }, `Attack ${i + 1}`, blockTools(card.attacks, i, drawBlocks)),
+      el("div", { class: "block-head" }, power && power[0] === "attack" && power[1] === i ? "VSTAR Power (attack)"
+        : `Attack ${i + 1}`, blockTools(card.attacks, i, drawBlocks)),
       el("label", {}, "Energy cost"), cost, palette,
       el("div", { class: "row" },
         el("div", {}, ...textInput(a, "name", "Name")),
@@ -729,6 +1261,11 @@ function setRetreat(n) {
 // ---------------------------------------------------------------- edits
 function readForm() {
   const card = state.edits[state.current.id];
+  if ("lost_zone" in card) card.lost_zone = $("lostZone").checked;      // any layout whose frame takes them
+  if ("gx" in card) card.gx = $("zGx").checked;                          // a Z-Crystal's switches (zgx.py)
+  if ("ace_spec" in card) card.ace_spec = $("zAce").checked;
+  if ("keep_v" in card) card.keep_v = $("keepV").checked;                // a Pokémon V kept a V (vedit.py)
+  const view = viewLayout();
   if (state.current.layout === "energy") {
     if (card.energy === "special" && card.frame !== "print") {
       for (const k of ["name", "illustrator", "effect"]) card[k] = $(k).value;
@@ -738,13 +1275,33 @@ function readForm() {
     if (card.energy === "basic" && card.frame !== "print") card.frame = $("basicFrameSel").value;
     return;
   }
+  if (keptPrint(view)) {         // edited on its print (gxedit.py, vmaxedit.py, vedit.py): no rule or second type
+    for (const k of ["prefix", "name", "hp"]) if (k in card) card[k] = $(k).value;
+    if ("type" in card) card.type = $("typeSel").value;
+    if ("vstar_power" in card) card.vstar_power = $("vstarPower").value;   // a VSTAR's VSTAR Power (vstaredit.py)
+    if ("stage" in card && (view === "gx" || view === "v")) {    // a GX's or a V's Stage (gxstage.py, vstage.py)
+      card.stage = Number($("stageSel").value);
+      card.evolves_from = $("evolves_from").value;
+      card.portrait = $("portrait").value.trim();
+    }
+    card.weakness = $("weakType").value ? { type: $("weakType").value, value: $("weakValue").value || "×2" } : null;
+    card.resistance = $("resType").value ? { type: $("resType").value, value: $("resValue").value || "-30" } : null;
+    return;
+  }
+  if ("logo" in card) card.logo = $("keepLogo").checked;
+  if ("medallion" in card) card.medallion = !$("removeMedallion").checked;
+  if ("make_ex" in card) card.make_ex = $("makeEx").checked;
   if (state.current.layout === "trainer") {
     for (const k of ["name", "hp", "illustrator", "character", "effect"]) card[k] = $(k).value;
     card.kind = $("kindSel").value;
+    if (state.current.scratch) readScratch(card);
     return;
   }
   for (const k of ["prefix", "name", "hp", "illustrator"]) card[k] = $(k).value;
-  if ("type" in card) card.type = $("typeSel").value;
+  if ("type" in card) {
+    card.type = $("typeSel").value;
+    card.type2 = $("type2Sel").value === card.type ? "" : $("type2Sel").value;    // "": one type
+  }
   card.stage = Number($("stageSel").value);
   card.evolves_from = $("evolves_from").value;
   card.portrait = $("portrait").value.trim();
@@ -753,6 +1310,14 @@ function readForm() {
   card.weakness = $("weakType").value ? { type: $("weakType").value, value: $("weakValue").value || "×2" } : null;
   card.resistance = $("resType").value ? { type: $("resType").value, value: $("resValue").value || "-30" } : null;
   state.options[state.current.id] = { style: $("style").value, attacks: $("showAttacks").value === "1" };
+}
+
+// The second type's choices: none, or any type but the first (a card cannot be Fire / Fire).
+function drawType2(value) {
+  const first = $("typeSel").value;
+  $("type2Sel").replaceChildren(el("option", { value: "" }, "None"),
+    ...state.meta.energy.filter((t) => t !== first).map((t) => el("option", { value: t }, t)));
+  $("type2Sel").value = value === first ? "" : value;
 }
 
 // "Follow the type": the server maps the printed costs, effect text, weakness and resistance to the edited type.
@@ -777,19 +1342,52 @@ async function followType() {
 
 function changed() {
   if (!state.current) return;
+  atWork();
   readForm();
   autosave();
   if (!$("autoRender").checked) return;
   const card = state.edits[state.current.id];
   if (card.stage && !card.evolves_from.trim()) { status("Type what it evolves from to render."); return; }
   clearTimeout(state.renderTimer);
-  state.renderTimer = setTimeout(renderNow, 700);
+  state.renderTimer = setTimeout(renderNow, renderDelay());
+}
+
+// A render starts a moment after the last change: a little longer while keys are typed (the next letter is likely on
+// its way; the server drops a render the page no longer waits for, but finishes the one it is making), almost at
+// once after a click (an icon, a choice, a tick).
+// (A server from before it dropped such renders, one that names no run in its meta, makes every render asked for,
+// one after the other: it is asked as before, 0.7 s after the last change.)
+let lastKey = 0;
+document.addEventListener("keydown", () => { lastKey = performance.now(); atWork(); }, true);
+const renderDelay = () => (!(state.meta && state.meta.boot) ? 700 : performance.now() - lastKey < 150 ? 350 : 120);
+
+// The last renders the server answered, by what was asked. A card opened again, or an edit undone, shows at once from
+// here; the server, asked again, only says its answer is still the one held (/api/render's `have`: nothing to send).
+const KEPT_RENDERS = 12;
+const keptRenders = new Map();          // JSON of the request -> the answer
+
+function showRender(id, data) {
+  state.lastPng = data.png;
+  $("preview").src = `data:image/png;base64,${data.png}`;
+  $("placeholder").hidden = true;
+  $("downloadBtn").disabled = false;
+  state.changes[id] = data.changes || [];
+  drawChanges(); showView();
+  $("downloadFoilBtn").disabled = !payload(id).foil;
+  setFoil(data.foil || null);
+  showWarnings(data.warnings);
+}
+
+// A Pokémon V restyled as ex starts in the full art (a Pokémon-GX is kept as printed: no style).
+function defaultStyle() {
+  return "hybrid";
 }
 
 function payload(id) {
   const edits = state.edits[id];
-  const opt = state.options[id] || { style: "hybrid", attacks: true };
-  const layout = (state.setCards.find((c) => c.id === id) || state.current || {}).layout;
+  const entry = state.setCards.find((c) => c.id === id) || state.current || {};
+  const opt = state.options[id] || { style: defaultStyle(entry), attacks: true };
+  const layout = entry.layout;
   return { id, edits, style: opt.style, attacks: opt.attacks, foil: $("foilOn").checked };
 }
 
@@ -798,27 +1396,82 @@ async function renderNow() {
   readForm();
   const seq = ++state.renderSeq;
   const id = state.current.id;
-  showError(""); status("Rendering… (the first render of a card takes 10–20 s)");
+  const asked = payload(id), key = JSON.stringify(asked);
+  const kept = keptRenders.get(key);
+  showError(""); status(kept ? "" : "Rendering… (a card’s first render takes a few seconds)");
   $("renderBtn").disabled = true;
+  state.rendersOut += 1;
+  atWork();
   try {
-    const data = await (await api("/api/render", payload(id))).json();
+    if (kept) showRender(id, kept);                 // at once; the server says below whether it still stands
+    // client and seq: the server leaves a render unmade once this page has asked for a newer one
+    // staged: when the holofoil needs a fill made (LaMa, 2 s and more: a card's first render), the card comes first
+    let data = await (await api("/api/render", { ...asked, client: CLIENT, seq, staged: true, have: kept ? kept.tag : undefined })).json();
+    if (data.same) data = kept;
+    if (data.foilPending) {
+      if (seq !== state.renderSeq) return;
+      showRender(id, data);                         // the card as it is set; its holofoil follows
+      $("foilBadge").textContent = "making…";
+      status("Making the holofoil…");
+      data = await (await api("/api/render", { ...asked, client: CLIENT, seq })).json();
+    }
+    if (data.tag) {
+      keptRenders.delete(key);
+      keptRenders.set(key, data);
+      if (keptRenders.size > KEPT_RENDERS) keptRenders.delete(keptRenders.keys().next().value);
+    }
     if (seq !== state.renderSeq) return;            // a newer render was asked for meanwhile
-    state.lastPng = data.png;
-    $("preview").src = `data:image/png;base64,${data.png}`;
-    $("placeholder").hidden = true;
-    $("downloadBtn").disabled = false;
-    state.changes[id] = data.changes || [];
-    drawChanges(); showView();
-    $("downloadFoilBtn").disabled = !payload(id).foil;
-    await setFoil(data.foil || null);
-    showWarnings(data.warnings);
+    if (data !== kept) showRender(id, data);
     status("");
     markRendered(id);
     pushAfterRender(id);
+    checkCardInEngine(id);
   } catch (e) {
     if (seq === state.renderSeq) { status(""); showError(e.message); }
-  } finally { if (seq === state.renderSeq) $("renderBtn").disabled = false; }
+  } finally {
+    state.rendersOut -= 1;
+    ahead.last = performance.now();
+    if (seq === state.renderSeq) $("renderBtn").disabled = false;
+  }
 }
+
+// Cards added to the list are set ahead while nothing is asked of the page: nearly all of a card's first render is
+// fills the server makes once and keeps, so a card set ahead opens in a fraction of a second. One at a time, the
+// server told nobody waits (`ahead`): its render gives way to any render somebody does wait for (409 gaveWay, and
+// what it made by then is kept: it is asked again when the page is idle).
+// A fill the server has begun cannot be stopped (2 s), so the page says somebody is at work at the first key or
+// change (`hold`), before its render is asked for: the card being set ahead gives way at its next fill, and the
+// render asked for a moment later finds the renderer free.
+const AHEAD_IDLE = 2500;                // ms without a key, a change or a render before a card is set ahead
+const ahead = { queue: [], busy: false, held: false, seq: 0, last: performance.now() };
+
+function atWork() {
+  ahead.last = performance.now();
+  if (!ahead.busy || ahead.held) return;
+  ahead.held = true;
+  api("/api/render", { hold: true }).catch(() => {});
+}
+
+function setAhead(id) {
+  if (state.meta && state.meta.ahead && !ahead.queue.includes(id)) ahead.queue.push(id);
+}
+
+async function aheadTick() {
+  if (ahead.busy || !ahead.queue.length || document.hidden || !$("autoRender").checked) return;
+  if (state.rendersOut || state.pushing || state.publishing) { ahead.last = performance.now(); return; }
+  if (performance.now() - Math.max(ahead.last, lastKey) < AHEAD_IDLE) return;
+  const id = ahead.queue[0];
+  const card = state.setCards.find((c) => c.id === id);
+  if (!card || card.skip || state.rendered.has(id) || (state.current && state.current.id === id)) { ahead.queue.shift(); return; }
+  ahead.busy = true;
+  try {
+    await api("/api/render", { ...payload(id), client: `${CLIENT}-ahead`, seq: ++ahead.seq, ahead: true });
+    ahead.queue.shift();
+  } catch (e) {
+    if (!(e.data && e.data.gaveWay)) ahead.queue.shift();     // (any other answer: it shows when the card is opened)
+  } finally { ahead.busy = ahead.held = false; ahead.last = performance.now(); }
+}
+setInterval(aheadTick, 500);
 
 // ---------------------------------------------------------------- comparing
 function drawChanges() {
@@ -1354,11 +2007,11 @@ function adopt(data) {
   }
   if (!touched.has(open)) return;
   if (!state.edits[open]) state.edits[open] = structuredClone(state.current.card);
-  if (!state.options[open]) state.options[open] = { style: "hybrid", attacks: true };
+  if (!state.options[open]) state.options[open] = { style: defaultStyle(state.current), attacks: true };
   const focus = editorFocus();
   fillForm();
   restoreFocus(focus);
-  if ($("autoRender").checked) { clearTimeout(state.renderTimer); state.renderTimer = setTimeout(renderNow, 700); }
+  if ($("autoRender").checked) { clearTimeout(state.renderTimer); state.renderTimer = setTimeout(renderNow, state.meta && state.meta.boot ? 250 : 700); }
 }
 
 // The field being typed in, by its place in the editor: redrawing the editor makes new fields.
@@ -1384,7 +2037,8 @@ async function importSet(file) {
     const text = await file.text();
     const data = await (await api("/api/set", JSON.parse(text))).json();
     const known = new Set(state.setCards.map((c) => c.id));
-    state.setCards.push(...data.cards.filter((c) => !known.has(c.id)));
+    const fresh = data.cards.filter((c) => !known.has(c.id));
+    state.setCards.push(...fresh);
     $("setName").textContent = data.name || file.name;
     // a set.json this editor exported brings its edits, options and set code back
     for (const [id, edits] of Object.entries(data.edits || {})) if (!known.has(id)) state.edits[id] = edits;
@@ -1393,6 +2047,7 @@ async function importSet(file) {
     if (data.foil && !$("foilOn").disabled) $("foilOn").checked = true;
     drawSet();
     autosave();
+    for (const c of fresh) if (!c.skip) setAhead(c.id);           // set while the page is idle: they open at once
     const first = data.cards.find((c) => !c.skip);
     if (first) loadCard(first.id);
   } catch (e) { showError(`Import failed: ${e.message}`); }
@@ -1417,8 +2072,9 @@ function drawSet() {
       el("span", {},
         ...(state.changes[c.id] && state.changes[c.id].length ? [el("span", { class: "badge changed-count", title: state.changes[c.id].join("\n") },
           `${state.changes[c.id].length} changed`), " "] : []),
-        el("span", { class: "badge" }, (c.skip ? c.skip : { ex: "→ ex", me: "→ Mega Evolution", modern: "edit", energy: "→ Mega Evolution Energy",
-          trainer: c.gen9 ? "edit" : "→ Trainer" }[c.layout])
+        el("span", { class: "badge" }, (c.skip ? c.skip : { ex: "→ ex", me: "→ Mega Evolution", modern: "edit", gx: "GX, as printed", vmax: "VMAX, as printed", vstar: "VSTAR, as printed", v: "V, as printed", xymega: "→ Mega ex",
+          energy: "→ Mega Evolution Energy",
+          trainer: c.scratch ? "new Trainer" : c.gen9 ? "edit" : "→ Trainer" }[viewLayout(c.id, c.layout)])
           + (state.rendered.has(c.id) ? " ✓" : "")))),
     el("button", { class: "remove", title: `Remove ${c.name} from the set`, "aria-label": `Remove ${c.name}`,
                    onclick: () => removeCard(c.id) }, "×"))));
@@ -1465,14 +2121,15 @@ function setJobText(job) {
   const what = job.kind === "publish" ? `Publishing ${job.code}` : `Sending ${job.code} to ptcg-sim`;
   const stopping = job.cancelling ? " (cancelling…)" : "";
   if (job.phase === "uploading") return `${what}: uploading to the site's bucket, ${elapsed(job.elapsed)}…${stopping}`;
+  if (job.phase === "engine") return `${what}: checking ${plural(job.total, "card")} with new text in the engine…`;
   if (job.phase === "writing") return `${what}: writing files ${job.done}/${job.total}…${stopping}`;
   return `${what}: ${job.done}/${job.total} cards${job.current ? `, now ${job.current}` : ""}…${stopping}`;
 }
 
 // Starts a send or publish and follows it to its end -> the finished job (state "done" or "cancelled"). Throws when
 // the server refuses it, the job fails, or contact is lost; the error has .data.drops when the set would lose cards.
-async function followSetJob(kind, body) {
-  let job = await (await api(kind === "publish" ? "/api/publish-set" : "/api/push-set", body)).json();
+async function followSetJob(kind, body, started = null) {
+  let job = started || await (await api(kind === "publish" ? "/api/publish-set" : "/api/push-set", body)).json();
   setJob = { id: job.id, kind };
   $("cancelSetBtn").disabled = false;
   drawExportButton();
@@ -1480,13 +2137,16 @@ async function followSetJob(kind, body) {
     let lost = 0;
     while (job.state === "running") {
       status(setJobText(job));
-      await sleep(1200);
-      try { job = await (await api(`/api/set-job?job=${job.id}`)).json(); lost = 0; }
+      // mark: the server answers when the job has moved on from what this page shows (or after a second with no
+      // news), so each step and the end show as they happen; an older server has no mark and is asked every 1.2 s
+      await sleep(job.mark ? 150 : 1200);
+      try { job = await (await api(`/api/set-job?job=${job.id}${job.mark ? `&mark=${encodeURIComponent(job.mark)}` : ""}`)).json(); lost = 0; }
       catch (e) {
         if (e.status === 404 || ++lost > 5) {
           throw e.status === 404 ? e : new Error(`lost contact with the editor (${e.message}); it may still be running: `
             + `${kind === "publish" ? "Publish to site" : "Send to ptcg-sim"} again to follow it`);
         }
+        await sleep(1200);
       }
     }
   } finally { setJob = null; }
@@ -1528,11 +2188,12 @@ async function publishSiteSet({ force = false, allowShrink = false, set = null }
   drawExportButton();
   let again = false;
   try {
-    const job = await followSetJob("publish", { items, title, code, force, allowShrink });
+    const job = await followSetJob("publish", { items, title, code, force, allowShrink, engineFix: engineAuto() });
     if (job.state === "cancelled") {
       status(job.pushed ? `Publish cancelled: ptcg-sim has the new ${code}; the site keeps its old copy.`
         : "Publish cancelled: nothing was changed.");
     } else {
+      engineAfterPush(job.engine, items);
       const site = job.result.published.sets[0];
       status(site.unchanged && !site.uploaded ? `The site already has ${code} as it is.`
         : `Published ${code}${set && set.summary ? ` (${set.summary})` : ""}: ${site.uploaded} file${site.uploaded === 1 ? "" : "s"} uploaded (${formatBytes(site.uploadedBytes)}); `
@@ -1556,9 +2217,12 @@ async function publishSiteSet({ force = false, allowShrink = false, set = null }
 function showPushAccess() {
   $("pushRow").hidden = !state.meta.ptcgSim;
   $("pushAllBtn").hidden = !state.meta.ptcgSim;
+  $("arrangeBtn").hidden = !state.meta.ptcgSim;
   $("publishSetBtn").hidden = !state.meta.ptcgSite;
   $("pushAllPublishBtn").hidden = !state.meta.ptcgSite;
   $("keyRow").hidden = state.meta.ptcgSim || !state.meta.publishKey;
+  $("engineRow").hidden = !engineOn() || !state.meta.ptcgSim;
+  $("engineAuto").disabled = !engineFixOn();
 }
 
 async function unlockPush() {
@@ -1588,10 +2252,12 @@ async function pushSimSet({ force = false, quiet = false, allowShrink = false, s
   drawExportButton();
   let again = false;
   try {
-    const job = await followSetJob("push", { items, title, code, force, allowShrink });
+    // a send nobody clicked (Keep ptcg-sim in sync, after each render) checks new text but starts no session
+    const job = await followSetJob("push", { items, title, code, force, allowShrink, engineFix: !quiet && engineAuto() });
     if (job.state === "cancelled") {
       status("Send cancelled: ptcg-sim was not changed.");
     } else {
+      if (!quiet || (job.engine && job.engine.job)) engineAfterPush(job.engine, items);
       const r = job.result;
       const rendered = r.rendered ? `${r.rendered} card${r.rendered === 1 ? "" : "s"} rendered, ` : "";
       const removed = r.removed.length ? `, ${r.removed.length} removed` : "";
@@ -1614,6 +2280,302 @@ async function pushSimSet({ force = false, quiet = false, allowShrink = false, s
 function pushAfterRender(id) {
   if (!$("pushLive").checked || !state.setCards.some((c) => c.id === id && !c.skip)) return;
   pushSimSet({ quiet: true });
+}
+
+// ---------------------------------------------------------------- the simulator's rules engine
+// Each card rendered is checked in the simulator's rules engine (/api/engine-check: its own oracle, on its main branch,
+// and whether the card's text is the text its printed card has). A part the oracle reads as a gap, or text edited
+// here, is "to test": "Test in the engine", and a Send or Publish with "Teach the engine new card text" for the cards
+// whose text is new to the set, hands those parts to a headless Claude Code session on the server (/api/engine-fix).
+// It makes the engine run what it does not (no tests or reviews, for speed), and the server opens a pull request to
+// the simulator's main branch for the user to merge. The dock is a chat with the session (/api/engine-job): what it
+// says, the user's messages (/api/engine-job/say, which reach it while it works), and "Wait for me"
+// (/api/engine-job/hold): when its turn ends it waits for a reply or Go on.
+const ENGINE_AUTO = "svrestyle.engineAuto";         // "Teach the engine new card text", remembered per browser
+const ENGINE_HOLD = "svrestyle.engineHold";         // "Wait for me", remembered per browser
+const ENGINE_TOOLS = "svrestyle.engineTools";       // "Tool calls" shown in the chat
+const ENGINE_STEPS = [["queued", "waiting"], ["preparing", "worktree"], ["testing", "Claude Code"],
+                      ["verifying", "checks"], ["pr", "pull request"]];
+const ENGINE_LOG_MAX = 800;
+const ENGINE_ACTIVE = ["queued", "running", "elsewhere"];   // elsewhere: run by another process (the command line)
+let engineSeq = 0;           // a newer card check makes an older answer stale
+let engineJob = null;        // the job the dock follows: {id, next, timer, lost, busy, held}, or null
+let engineLast = null;       // the last view of the job the dock shows (the chat's controls follow it)
+let engineOffer = null;      // the items the dock's "Test them in the engine" sends, or null
+
+const engineOn = () => !!(state.meta && state.meta.engine && state.meta.engine.check);
+const engineFixOn = () => !!(state.meta && state.meta.engine && state.meta.engine.fix);
+const engineAuto = () => engineFixOn() && $("engineAuto").checked;
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function partWhy(p) {
+  const why = [];
+  if (p.verdict !== "ok") why.push(`the oracle reads it as ${p.verdict}${p.detail ? ` (${p.detail})` : ""}`);
+  if (p.edited) why.push("its text is not the printed card's");
+  if (p.handled) why.push(`handled by an engine session${p.pr ? " in a pull request" : ""} (${p.handled.slice(0, 9)})`);
+  return why.join("; ") || "runs";
+}
+
+async function checkCardInEngine(id) {
+  if (!engineOn()) return;
+  const seq = ++engineSeq;
+  try {
+    const data = await (await api("/api/engine-check", { items: [payload(id)] })).json();
+    if (seq === engineSeq && state.current && state.current.id === id) drawEngineCard(data, id);
+  } catch (e) {
+    if (seq !== engineSeq) return;
+    $("engineCard").hidden = false;
+    $("engineCard").className = "engine";
+    $("engineCard").replaceChildren(el("span", { class: "why" }, `Engine check: ${e.message}`));
+  }
+}
+
+function drawEngineCard(data, id) {
+  const box = $("engineCard"), card = data.cards[0];
+  box.hidden = !card;
+  if (!card) return;
+  const parts = card.parts || [], todo = parts.filter((p) => p.test);
+  box.className = `engine${todo.length ? " gap" : ""}`;
+  const head = card.error ? `Engine: not checked (${card.error})`
+    : !parts.length ? "Engine: no text to check (damage only, or a Basic Energy)."
+    : todo.length ? `Engine: ${todo.length} of ${plural(parts.length, "part")} to test`
+    : `Engine: runs ${parts.length === 1 ? "its one part" : `all ${parts.length} parts`} (the simulator's oracle, main ${data.engine.commit}).`;
+  const kids = [el("b", {}, head)];
+  if (todo.length) {
+    kids.push(el("ul", {}, ...todo.map((p) => el("li", {}, `${p.kind} ${p.name} `, el("span", { class: "why" }, `— ${partWhy(p)}`)))));
+    kids.push(engineFixOn()
+      ? el("button", { type: "button", class: "small primary", title: "A Claude Code session tests these parts in the simulator's engine, makes it run what it does not, and puts the change on the simulator's main branch", onclick: () => teachEngine([payload(id)]) }, "Test in the engine")
+      : el("div", { class: "why" }, "A Claude Code session can test these and teach the engine from the machine running the editor (or with the publish key)."));
+  }
+  if (data.engine.note) kids.push(el("div", { class: "why" }, data.engine.note));
+  box.replaceChildren(...kids);
+}
+
+function showDock() {
+  $("engineDock").hidden = false;
+  $("engineDock").classList.remove("small");
+}
+
+// "Check the list in the engine": every card of the list (60 at a time), shown in the dock; nothing is started.
+async function checkListInEngine() {
+  const items = state.setCards.filter((c) => !c.skip).map((c) => payload(c.id));
+  if (!items.length || engineJob) return;
+  showDock();
+  $("engineTitle").textContent = "Engine check of the list";
+  $("engineBadge").textContent = "";
+  $("engineSteps").replaceChildren();
+  $("engineLog").replaceChildren();
+  $("engineCancelBtn").hidden = true;
+  $("engineTeachBtn").hidden = true;
+  $("engineFoot").textContent = "";
+  engineOffer = null;
+  const offer = [];
+  let parts = 0, todo = 0, commit = "";
+  for (let i = 0; i < items.length; i += 60) {
+    $("enginePhase").textContent = `Checking ${i + 1}–${Math.min(i + 60, items.length)} of ${plural(items.length, "card")}…`;
+    let data;
+    try { data = await (await api("/api/engine-check", { items: items.slice(i, i + 60) })).json(); }
+    catch (e) { $("enginePhase").textContent = `Engine check: ${e.message}`; return; }
+    commit = data.engine.commit;
+    for (const card of data.cards) {
+      parts += (card.parts || []).length;
+      if (card.error) logLine({ kind: "warn", text: `${card.name}: not checked (${card.error})` });
+      if (!card.toTest) continue;
+      todo += card.toTest;
+      offer.push(items.find((it) => it.id === card.source) || { id: card.source });
+      logLine({ kind: "phase", text: `${card.name} (${card.source})` });
+      for (const p of card.parts.filter((x) => x.test)) logLine({ kind: "info", text: `${p.kind} ${p.name}: ${partWhy(p)}`, sub: true });
+    }
+  }
+  $("enginePhase").textContent = todo
+    ? `${plural(todo, "part")} to test, on ${plural(offer.length, "card")} (of ${plural(parts, "part")} in ${plural(items.length, "card")}; main ${commit}).`
+    : `The engine runs every part of the list's ${plural(items.length, "card")} (${plural(parts, "part")}; main ${commit}).`;
+  if (todo && engineFixOn()) { engineOffer = offer; $("engineTeachBtn").hidden = false; }
+}
+
+async function teachEngine(items) {
+  showError("");
+  try {
+    const job = await (await api("/api/engine-fix", { items })).json();
+    if (job.none) { status("Nothing to test: the engine runs every part of it already."); return; }
+    followEngineJob(job.id);
+  } catch (e) { showError(`Test in the engine: ${e.message}`); }
+}
+
+// After a Send or Publish: the cards whose text is new to the set were checked; the dock follows the session the
+// server started for them, or (teaching off) offers to start one.
+function engineAfterPush(info, items) {
+  if (!info) return;
+  if (info.error) { showError(`Sent, but the engine check failed: ${info.error}`); return; }
+  if (info.job) { followEngineJob(info.job); return; }
+  if (!info.toTest) return;
+  showDock();
+  $("engineTitle").textContent = "Engine: new card text to test";
+  $("engineBadge").textContent = "";
+  $("engineSteps").replaceChildren();
+  $("engineLog").replaceChildren();
+  $("engineCancelBtn").hidden = true;
+  for (const card of info.cards) {
+    logLine({ kind: "phase", text: card.name });
+    for (const line of card.parts) logLine({ kind: "info", text: line, sub: true });
+  }
+  $("enginePhase").textContent = `${plural(info.toTest, "part")} of the cards just sent may not run in the engine.`;
+  const ids = new Set(info.cards.map((c) => c.source));
+  engineOffer = (items || []).filter((it) => ids.has(it.id));
+  $("engineTeachBtn").hidden = !(engineFixOn() && engineOffer.length);
+}
+
+function followEngineJob(id) {
+  if (engineJob && engineJob.id === id) { showDock(); return; }
+  if (engineJob) clearTimeout(engineJob.timer);
+  engineJob = { id, next: 0, timer: null, lost: 0, busy: false, held: false };
+  engineOffer = null;
+  engineLast = null;
+  $("engineTeachBtn").hidden = true;
+  $("engineLog").replaceChildren();
+  showDock();
+  pollEngineJob();
+}
+
+// Asks for the job's news soon (after a message or Go on), unless a poll is on its way.
+function pokeEngineJob() {
+  const job = engineJob;
+  if (!job || job.busy) return;
+  clearTimeout(job.timer);
+  job.timer = setTimeout(pollEngineJob, 250);
+}
+
+async function pollEngineJob() {
+  const job = engineJob;
+  if (!job || job.busy) return;
+  clearTimeout(job.timer);
+  let data;
+  job.busy = true;
+  try { data = await (await api(`/api/engine-job?job=${encodeURIComponent(job.id)}&after=${job.next}`)).json(); job.lost = 0; }
+  catch (e) {
+    job.busy = false;
+    if (engineJob !== job) return;
+    if (e.status === 404 || ++job.lost > 10) {
+      $("enginePhase").textContent = `Lost the session's progress: ${e.message}`;
+      engineJob = null;
+      return;
+    }
+    job.timer = setTimeout(pollEngineJob, 4000);
+    return;
+  }
+  job.busy = false;
+  if (engineJob !== job) return;
+  job.next = data.next;
+  drawEngineJob(data);
+  if (!job.held && $("engineHold").checked && data.state !== "elsewhere" && ENGINE_ACTIVE.includes(data.state) && !data.hold) {
+    job.held = true;                                           // "Wait for me" is on in this browser: tell the job once
+    api("/api/engine-job/hold", { job: job.id, hold: true }).catch(() => {});
+  }
+  if (ENGINE_ACTIVE.includes(data.state)) { job.timer = setTimeout(pollEngineJob, data.waiting ? 2500 : 1500); return; }
+  engineJob = null;
+  showDock();                                                  // the outcome shows even if the dock was hidden
+  if (state.current) checkCardInEngine(state.current.id);
+}
+
+function logLine(ev) {
+  const log = $("engineLog");
+  const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
+  const t = typeof ev.t === "number" ? el("span", { class: "t" }, elapsed(Math.round(ev.t))) : "";
+  log.append(el("li", { class: `${ev.kind}${ev.sub ? " sub" : ""}` }, t, ev.text));
+  while (log.children.length > ENGINE_LOG_MAX) log.firstChild.remove();
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+
+function drawEngineJob(job) {
+  const names = job.cards.map((c) => c.name);
+  $("engineTitle").textContent = `Engine: ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` +${names.length - 3}` : ""}`;
+  const STATE = { queued: "waiting", running: "running", elsewhere: "running elsewhere",
+                  done: job.pr ? "PR opened" : job.landed ? "landed" : "done", failed: "failed", cancelled: "cancelled", interrupted: "interrupted" };
+  $("engineBadge").textContent = STATE[job.state] || job.state;
+  const at = ENGINE_STEPS.findIndex(([phase]) => phase === (job.phase === "yours" ? "testing" : job.phase));
+  $("engineSteps").replaceChildren(...ENGINE_STEPS.map(([phase, label], i) =>
+    el("span", { class: i === at && (job.state === "running" || job.state === "elsewhere") ? "now"
+      : i < at || job.state === "done" ? "past" : "" }, label)));
+  for (const ev of job.events) logLine(ev);
+  const parts = job.cards.reduce((n, c) => n + c.parts.length, 0);
+  const stats = job.stats ? ` · ${job.stats.turns} turns, $${job.stats.cost.toFixed(2)}` : "";
+  const ahead = job.position ? `, ${plural(job.position, "session")} ahead` : "";
+  $("enginePhase").textContent = job.state === "queued" ? `Waiting to start${ahead}: ${plural(parts, "part")} to test.`
+    : job.state === "running" ? `${plural(parts, "part")} · ${elapsed(job.elapsed)}${stats}`
+    : job.state === "elsewhere" ? `${plural(parts, "part")} · run by another process (asked from ${job.origin}); stop it there${stats}`
+    : `${job.error || job.resultText || ""}${stats}`.trim();
+  const foot = [];
+  if (job.pr) {
+    foot.push("Pull request: ", job.pr.url ? el("a", { href: job.pr.url, target: "_blank", rel: "noopener" }, `#${job.pr.number}`)
+      : `${job.branch} pushed, none opened (${job.pr.why})`, " · merge it to put the change on main");
+  } else if (job.landed) {
+    const sha = job.landed.slice(0, 9);
+    foot.push("On main: ", job.github ? el("a", { href: `https://github.com/${job.github}/commit/${job.landed}`, target: "_blank", rel: "noopener" }, sha) : sha);
+    if (job.deploy) foot.push(` · site: ${job.deploy.state}`);
+  } else if (job.state === "done" && !job.landed && job.result === "done") {
+    foot.push(job.land ? "Nothing to land: the engine already ran it." : `Kept on ${job.branch}.`);
+  }
+  $("engineFoot").replaceChildren(...foot);
+  $("engineCancelBtn").hidden = !(job.state === "queued" || job.state === "running");
+  $("engineCancelBtn").disabled = !!job.cancel;
+  drawEngineChat(job);
+}
+
+// The chat's controls: a message can go to a job of this server that has not finished its session; "Wait for me"
+// shows the job's hold; the banner shows while the session waits for the user.
+function drawEngineChat(job) {
+  engineLast = job;
+  const local = job.state === "queued" || job.state === "running";
+  const listening = job.state === "queued" || (job.state === "running" && ["preparing", "testing", "yours"].includes(job.phase));
+  const msg = $("engineMsg");
+  msg.disabled = !listening;
+  $("engineSendBtn").disabled = !listening || !msg.value.trim();
+  msg.placeholder = listening ? (job.waiting ? "Reply to the session (Enter sends, Shift+Enter: new line)"
+                                             : "Message the session while it works (Enter sends, Shift+Enter: new line)")
+    : job.state === "elsewhere" ? "This session runs in another process: talk to it there"
+    : local ? "The session has finished: the job is checking and landing its work"
+    : "The session has ended";
+  if (local) $("engineHold").checked = !!job.hold;
+  $("engineHold").disabled = !local;
+  $("engineYours").hidden = !(job.state === "running" && job.waiting);
+  $("engineGoBtn").disabled = false;
+}
+
+async function sendEngineMessage(ev) {
+  if (ev) ev.preventDefault();
+  const job = engineLast, msg = $("engineMsg"), text = msg.value.trim();
+  if (!job || !text || msg.disabled) return;
+  $("engineSendBtn").disabled = true;
+  try {
+    await api("/api/engine-job/say", { job: job.id, text });
+    msg.value = "";
+    $("engineHold").checked = true;                            // talking to it: it waits for you when its turn ends
+    pokeEngineJob();
+  } catch (e) { showError(`Message: ${e.message}`); }
+  $("engineSendBtn").disabled = msg.disabled || !msg.value.trim();
+}
+
+async function holdEngineJob(on) {
+  const job = engineLast;
+  if (!job || !(job.state === "queued" || job.state === "running")) return;
+  try { await api("/api/engine-job/hold", { job: job.id, hold: on }); pokeEngineJob(); }
+  catch (e) { showError(`Wait for me: ${e.message}`); }
+}
+
+async function cancelEngineJob() {
+  if (!engineJob) return;
+  $("engineCancelBtn").disabled = true;
+  try { await api("/api/engine-job/cancel", { job: engineJob.id }); }
+  catch (e) { $("engineCancelBtn").disabled = false; showError(`Cancel: ${e.message}`); }
+}
+
+// A session already running (started from another page, or before this page opened) shows in the dock.
+async function resumeEngineDock() {
+  if (!engineFixOn()) return;
+  try {
+    const job = await (await api("/api/engine-job")).json();
+    if (job && ENGINE_ACTIVE.includes(job.state)) followEngineJob(job.id);
+  } catch (_) { /* nothing to follow */ }
 }
 
 // ---------------------------------------------------------------- push all
@@ -1682,6 +2644,315 @@ async function checkPushAll() {
   }
 }
 
+// ---------------------------------------------------------------- Arrange set: the set's own card order, by hand
+// The set in ptcg-sim as tiles in the order it lists them; dragging reorders. Save keeps the order on the server
+// (/api/set-order/save): the simulator's set.json follows it at once and every later push does too; a card added
+// later lands where the standard order puts it. "Standard order" and Save go back to the automatic order.
+// A card marked for removal (right click, Delete) stays in its place, struck through, until Save takes it out of the
+// set (its number is left empty) and out of every saved project that lists it, so no later push brings it back.
+const arr = { setId: null, code: "", cards: new Map(), nodes: new Map(), order: [], loaded: [], standard: [],
+              manual: false, sel: new Set(), anchor: null, dragging: null, busy: false, removed: new Set() };
+const sameList = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
+const arrangeDirty = () => arr.removed.size > 0 || !sameList(arr.order, arr.loaded);
+const arrangeKept = (keys) => keys.filter((k) => !arr.removed.has(k));
+
+async function openArrange() {
+  if (!state.meta.ptcgSim) return;
+  showError("");
+  const code = arr.code || $("setCode").value || localStorage.getItem(PUSH_ALL_CODE) || "";
+  $("arrangeCode").value = code;
+  $("arrangePublishBtn").hidden = !state.meta.ptcgSite;
+  $("arrangeDlg").showModal();
+  if (!arr.setId) loadArrange();
+  else drawArrange();
+}
+
+async function loadArrange() {
+  const code = $("arrangeCode").value.trim().toUpperCase();
+  $("arrangeCode").value = code;
+  if (!SET_CODE.test(code)) { $("arrangeSummary").textContent = "Type the set code (2–5 capitals or digits)."; return; }
+  if (arr.setId && arrangeDirty() && !confirm("Drop the changes to the set you have not saved?")) return;
+  $("arrangeSummary").textContent = `Loading ${code}…`;
+  try {
+    const data = await (await api("/api/set-order", { code })).json();
+    Object.assign(arr, { setId: data.setId, code, manual: data.manual, standard: data.standard, sel: new Set(),
+                         anchor: null, removed: new Set(), cards: new Map(data.cards.map((c) => [c.key, c])) });
+    arr.order = data.cards.map((c) => c.key);
+    arr.loaded = arr.order.slice();
+    arr.nodes = new Map(data.cards.map((c) => [c.key, el("div", { class: "atile", draggable: "true", "data-key": c.key,
+      title: `${c.name} (${code} ${c.localId})${c.kind ? ` · ${c.kind}` : ""}`
+        + (c.projects && c.projects.length ? `\nIn ${c.projects.length > 1 ? "projects" : "project"}: ${c.projects.join(", ")}` : "") },
+      el("span", { class: "pos" }), el("img", { loading: "lazy", alt: "", src: `/api/set-image/${data.setId}/${c.localId}.webp` }),
+      el("span", { class: "nm" }, c.name || c.key), el("span", { class: "sub" }, `#${c.localId}${c.kind ? ` · ${c.kind}` : ""}`))]));
+    localStorage.setItem(PUSH_ALL_CODE, code);
+    drawArrange(true);
+  } catch (e) {
+    arr.setId = null;
+    $("arrangeGrid").replaceChildren(el("div", { class: "none" }, e.message));
+    $("arrangeSummary").textContent = "";
+  }
+}
+
+function drawArrange(rebuild = false) {
+  const grid = $("arrangeGrid");
+  if (!arr.setId) return;
+  const words = fold($("arrangeFind").value).split(/\s+/).filter(Boolean);
+  const before = new Map(arr.loaded.map((k, i) => [k, i]));
+  let shown = 0, moved = 0, place = 0;
+  const nodes = arr.order.map((key, i) => {
+    const node = arr.nodes.get(key), c = arr.cards.get(key), gone = arr.removed.has(key);
+    const match = words.every((w) => fold(`${c.name} ${c.localId} #${c.localId} ${c.kind}`).includes(w));
+    node.hidden = !match;
+    shown += match;
+    place += !gone;
+    node.querySelector(".pos").textContent = gone ? "✕" : place;
+    node.classList.toggle("sel", arr.sel.has(key));
+    node.classList.toggle("gone", gone);
+    node.classList.toggle("moved", !gone && before.get(key) !== i);
+    moved += !gone && before.get(key) !== i;
+    return node;
+  });
+  if (rebuild || grid.children.length !== nodes.length || nodes.some((n, i) => grid.children[i] !== n)) grid.replaceChildren(...nodes);
+  if (!shown) grid.append(el("div", { class: "none" }, "No card matches."));
+  const std = sameList(arr.order, arr.standard);
+  const reordered = !sameList(arr.order, arr.loaded);
+  $("arrangeSummary").textContent = `${arr.code}: ${plural(arr.order.length, "card")}`
+    + (words.length ? `, ${shown} shown` : "")
+    + ` · now: ${arr.manual ? "arranged by hand" : "standard order"}`
+    + (reordered ? ` · ${moved} moved${std ? " (standard order)" : ""}` : "")
+    + (arr.removed.size ? ` · ${arr.removed.size} to remove` : "")
+    + (arrangeDirty() ? ", not saved" : "")
+    + (arr.sel.size ? ` · ${arr.sel.size} selected` : "");
+  const can = !arr.busy && (arrangeDirty() || (arr.manual && std));
+  $("arrangeSaveBtn").disabled = !can;
+  $("arrangePublishBtn").disabled = arr.busy || !state.meta.ptcgSite;    // also publishes an order saved before
+  $("arrangeRevertBtn").disabled = !arrangeDirty();
+  $("arrangeStdBtn").disabled = std;
+}
+
+// keys taken out and put back, in the set's order, in front of `before` (null: at the end)
+function arrangeMove(keys, before) {
+  const moving = new Set(keys);
+  if (before != null && moving.has(before)) return;
+  const picked = arr.order.filter((k) => moving.has(k));
+  const rest = arr.order.filter((k) => !moving.has(k));
+  const at = before == null ? rest.length : rest.indexOf(before);
+  rest.splice(at < 0 ? rest.length : at, 0, ...picked);
+  arr.order = rest;
+  drawArrange();
+}
+const movingKeys = (key) => (arr.sel.has(key) ? arr.order.filter((k) => arr.sel.has(k)) : [key]);
+function keyAfter(key, moving) {                        // the card after `key` that is not moving, or null
+  const set = new Set(moving);
+  for (let i = arr.order.indexOf(key) + 1; i < arr.order.length; i += 1) if (!set.has(arr.order[i])) return arr.order[i];
+  return null;
+}
+
+function arrangeSelect(e, key) {
+  if (e.shiftKey && arr.anchor && arr.order.includes(arr.anchor)) {
+    const [a, b] = [arr.order.indexOf(arr.anchor), arr.order.indexOf(key)].sort((x, y) => x - y);
+    if (!(e.ctrlKey || e.metaKey)) arr.sel.clear();
+    arr.order.slice(a, b + 1).filter((k) => !arr.nodes.get(k).hidden).forEach((k) => arr.sel.add(k));
+  } else if (e.ctrlKey || e.metaKey) {
+    if (!arr.sel.delete(key)) arr.sel.add(key);
+    arr.anchor = key;
+  } else {
+    const only = arr.sel.size === 1 && arr.sel.has(key);
+    arr.sel.clear();
+    if (!only) arr.sel.add(key);
+    arr.anchor = key;
+  }
+  drawArrange();
+}
+
+function arrangeSpot(e) {
+  const tile = e.target.closest && e.target.closest("#arrangeGrid .atile");
+  if (!tile || !arr.dragging || arr.dragging.includes(tile.dataset.key)) return null;
+  const box = tile.getBoundingClientRect();
+  return { tile, after: e.clientX > box.left + box.width / 2 };
+}
+function clearArrangeMarks() {
+  document.querySelectorAll("#arrangeGrid .drop-before, #arrangeGrid .drop-after")
+    .forEach((n) => n.classList.remove("drop-before", "drop-after"));
+}
+
+function openArrangeMenu(e) {
+  const tile = e.target.closest("#arrangeGrid .atile");
+  if (!tile) return;
+  e.preventDefault();
+  const key = tile.dataset.key, keys = movingKeys(key);
+  const others = arr.order.filter((k) => arr.sel.has(k) && k !== key);
+  const what = keys.length > 1 ? `${keys.length} selected` : "this card";
+  const item = (label, act, disabled = false) =>
+    el("button", { type: "button", role: "menuitem", disabled, onclick: () => { closeArrangeMenu(); act(); } }, label);
+  const menu = $("arrangeMenu");
+  menu.replaceChildren(
+    item(`Send ${what} to the top`, () => arrangeMove(keys, arr.order.find((k) => !keys.includes(k)) ?? null)),
+    item(`Send ${what} to the bottom`, () => arrangeMove(keys, null)),
+    ...(others.length && !arr.sel.has(key) ? [
+      item(`Move ${plural(others.length, "selected card")} before this`, () => arrangeMove(others, key)),
+      item(`Move ${plural(others.length, "selected card")} after this`, () => arrangeMove(others, keyAfter(key, others)))] : []),
+    item("Clear selection", () => { arr.sel.clear(); drawArrange(); }, !arr.sel.size),
+    ...(!state.meta.setRemove ? [] : keys.every((k) => arr.removed.has(k))     // (a server from before it: none)
+      ? [item(`Keep ${what} in the set`, () => arrangeRemove(keys, false))]
+      : [item(`Remove ${what} from the set…`, () => arrangeRemove(keys, true))]));
+  menu.hidden = false;
+  menu.style.left = `${Math.min(e.clientX, innerWidth - menu.offsetWidth - 4)}px`;
+  menu.style.top = `${Math.min(e.clientY, innerHeight - menu.offsetHeight - 4)}px`;
+  (menu.querySelector("button:not([disabled])") || menu).focus();
+}
+function closeArrangeMenu() { $("arrangeMenu").hidden = true; }
+
+// Marks cards for removal (on) or keeps them; Save takes the marked ones out. Removing every card is refused: a set
+// keeps one card at least.
+function arrangeRemove(keys, on) {
+  if (on && arrangeKept(arr.order).every((k) => keys.includes(k))) {
+    $("arrangeSummary").textContent = "A set keeps one card at least: keep one of them.";
+    return;
+  }
+  keys.forEach((k) => (on ? arr.removed.add(k) : arr.removed.delete(k)));
+  drawArrange();
+}
+
+// What Save is about to take out, for the user to confirm: the cards, and the projects they leave with them.
+function removalQuestion(publish) {
+  const keys = arr.order.filter((k) => arr.removed.has(k));
+  const cards = keys.map((k) => arr.cards.get(k));
+  const projects = [...new Set(cards.flatMap((c) => c.projects || []))];
+  const shown = 12;
+  return `Remove ${plural(keys.length, "card")} from ${arr.code}?\n\n`
+    + cards.slice(0, shown).map((c) => `• ${c.name} (#${c.localId})${c.projects && c.projects.length ? ` · in ${c.projects.join(", ")}` : ""}`).join("\n")
+    + (cards.length > shown ? `\n… and ${cards.length - shown} more` : "")
+    + `\n\nThey leave ptcg-sim at once${publish ? ", and the site with this publish" : "; the site keeps them until the set is published"}.`
+    + " Their numbers stay empty: the other cards keep theirs."
+    + (projects.length ? `\n\n${projects.length > 1 ? `The projects ${projects.join(", ")} lose them` : `The project ${projects[0]} loses ${keys.length > 1 ? "them" : "it"}`}`
+      + " too, with their edits, so no later push brings them back (History in the project keeps the version before)." : "");
+}
+
+async function saveArrange(publish) {
+  if (arr.busy || !arr.setId || state.pushing || state.publishing) return;
+  if (arr.removed.size && !confirm(removalQuestion(publish))) return;
+  arr.busy = true;
+  drawArrange();
+  const kept = arrangeKept(arr.order), removed = arr.order.filter((k) => arr.removed.has(k));
+  const order = sameList(kept, arrangeKept(arr.standard)) ? null : kept;
+  $("arrangeSummary").textContent = "Saving…";
+  try {
+    const res = await (await api("/api/set-order/save", { code: arr.code, order, publish, removed })).json();
+    for (const k of removed) {
+      arr.cards.delete(k);
+      arr.nodes.delete(k);
+      arr.sel.delete(k);
+    }
+    arr.order = kept;
+    arr.standard = arrangeKept(arr.standard);
+    arr.removed = new Set();
+    arr.manual = res.manual;
+    arr.loaded = arr.order.slice();
+    const gone = res.removed || [];
+    status((gone.length ? `${arr.code}: ${plural(gone.length, "card")} removed`
+        + (res.projects && res.projects.length ? ` (also from ${res.projects.map((p) => p.name).join(", ")})` : "")
+        + (publish ? "" : "; the site keeps them until the set is published") + "; " : `${arr.code}: `)
+      + `${res.manual ? "order arranged by hand" : "standard order"} saved; ptcg-sim lists it so`
+      + (res.changed ? "" : " (it already did)") + ".");
+    if (res.job) {
+      $("arrangeDlg").close();
+      state.publishing = true;
+      drawExportButton();
+      try {
+        const job = await followSetJob("publish", null, res.job);
+        if (job.state === "cancelled") status(`Publish cancelled: the site keeps its old ${gone.length ? "copy" : "order"} of ${arr.code}.`);
+        else {
+          const site = job.result.published.sets[0];
+          status(site.unchanged && !site.uploaded ? `The site already lists ${arr.code} in this order.`
+            : `Published ${arr.code}${gone.length ? ` without the ${plural(gone.length, "card")} removed` : "'s order"}: `
+              + `${plural(site.uploaded, "file")} uploaded; the site picks it up within 10 s.`);
+        }
+      } catch (e) { status(""); showError(`Publish to site: ${e.message}`); }
+      finally { state.publishing = false; drawExportButton(); }
+    }
+  } catch (e) {
+    showError(`Arrange set: ${e.message}`);
+  } finally {
+    arr.busy = false;
+    drawArrange();
+  }
+}
+
+function wireArrange() {
+  const grid = $("arrangeGrid");
+  $("arrangeBtn").addEventListener("click", openArrange);
+  $("arrangeLoadBtn").addEventListener("click", loadArrange);
+  $("arrangeCode").addEventListener("keydown", (e) => { if (e.key === "Enter") loadArrange(); });
+  $("arrangeFind").addEventListener("input", () => drawArrange());
+  $("arrangeStdBtn").addEventListener("click", () => { arr.order = arr.standard.filter((k) => arr.cards.has(k)); drawArrange(); });
+  $("arrangeRevertBtn").addEventListener("click", () => { arr.order = arr.loaded.slice(); arr.removed = new Set(); drawArrange(); });
+  $("arrangeSaveBtn").addEventListener("click", () => saveArrange(false));
+  $("arrangePublishBtn").addEventListener("click", () => saveArrange(true));
+  const leave = () => !arrangeDirty() || confirm("Close without saving the changes to the set?");
+  $("arrangeCloseBtn").addEventListener("click", () => { if (leave()) $("arrangeDlg").close(); });
+  $("arrangeDlg").addEventListener("cancel", (e) => {
+    if (!$("arrangeMenu").hidden) { e.preventDefault(); closeArrangeMenu(); } else if (!leave()) e.preventDefault();
+  });
+  $("arrangeDlg").addEventListener("click", (e) => { if (!e.target.closest("#arrangeMenu")) closeArrangeMenu(); });
+  grid.addEventListener("scroll", closeArrangeMenu);
+  grid.addEventListener("contextmenu", openArrangeMenu);
+  // Delete marks the selection for removal (again: keeps it), unless the keys are typed into a field.
+  $("arrangeDlg").addEventListener("keydown", (e) => {
+    if (e.key !== "Delete" || !state.meta.setRemove || !arr.sel.size || arr.busy || e.target.closest("input, textarea")) return;
+    e.preventDefault();
+    const keys = arr.order.filter((k) => arr.sel.has(k));
+    arrangeRemove(keys, !keys.every((k) => arr.removed.has(k)));
+  });
+  grid.addEventListener("click", (e) => {
+    const tile = e.target.closest(".atile");
+    if (tile) arrangeSelect(e, tile.dataset.key);
+  });
+  grid.addEventListener("dragstart", (e) => {
+    const tile = e.target.closest(".atile");
+    if (!tile) return;
+    arr.dragging = movingKeys(tile.dataset.key);
+    arr.dragging.forEach((k) => arr.nodes.get(k).classList.add("dragging"));
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", tile.dataset.key);
+  });
+  // The grid scrolls only by the mouse wheel, at once (no smooth scrolling), also while a card is held.
+  grid.addEventListener("wheel", (e) => {
+    if (e.ctrlKey) return;                                   // page zoom
+    e.preventDefault();
+    grid.scrollTop += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * grid.clientHeight : e.deltaY;
+  }, { passive: false });
+  // The drop mark moves only when the spot under the pointer changes: no redraw on every dragover.
+  let markAt = null;
+  grid.addEventListener("dragover", (e) => {
+    const spot = arrangeSpot(e);
+    if (!spot) { if (markAt) { clearArrangeMarks(); markAt = null; } return; }
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const mark = spot.after ? "drop-after" : "drop-before";
+    if (markAt && markAt.tile === spot.tile && markAt.mark === mark) return;
+    clearArrangeMarks();
+    spot.tile.classList.add(mark);
+    markAt = { tile: spot.tile, mark };
+  });
+  grid.addEventListener("dragleave", (e) => { if (!grid.contains(e.relatedTarget)) { clearArrangeMarks(); markAt = null; } });
+  grid.addEventListener("drop", (e) => {
+    const spot = arrangeSpot(e), keys = arr.dragging;
+    clearArrangeMarks();
+    markAt = null;
+    if (!spot || !keys) return;
+    e.preventDefault();
+    const target = spot.tile.dataset.key;
+    arrangeMove(keys, spot.after ? keyAfter(target, keys) : target);
+  });
+  grid.addEventListener("dragend", () => {
+    (arr.dragging || []).forEach((k) => arr.nodes.get(k) && arr.nodes.get(k).classList.remove("dragging"));
+    arr.dragging = null;
+    clearArrangeMarks();
+    markAt = null;
+  });
+}
+
 async function openPushAll() {
   if (!state.meta.ptcgSim || state.pushing || state.publishing) return;
   showError("");
@@ -1725,9 +2996,11 @@ async function addCards(text) {
     status(`Adding ${i + 1}/${ids.length}: ${id}…`);
     try {
       const data = await (await api(`/api/card?id=${encodeURIComponent(id)}`)).json();
-      state.setCards.push({ id, name: data.name, layout: data.layout, ...(data.layout === "trainer" ? { gen9: data.gen9, ace: data.ace } : {}) });
-      known.add(id);
+      if (known.has(data.id)) continue;            // a Japanese card typed again, or one printed in English
+      state.setCards.push({ id: data.id, name: data.name, layout: data.layout, ...(data.layout === "trainer" ? { gen9: data.gen9, ace: data.ace } : {}) });
+      known.add(data.id);
       added += 1;
+      setAhead(data.id);
       drawSet();
     } catch (e) { failed.push({ id, why: e.message }); }
   }
@@ -1864,7 +3137,7 @@ function closeCard() {
   state.current = null;
   state.lastPng = null;
   stopFoil();
-  for (const id of ["editor", "stage", "viewbar", "compare", "changesBox"]) $(id).hidden = true;
+  for (const id of ["editor", "stage", "viewbar", "compare", "changesBox", "engineCard"]) $(id).hidden = true;
   $("placeholder").hidden = false;
   $("cardId").value = "";
   showWarnings([]);
@@ -2215,9 +3488,15 @@ async function init() {
   for (const id of ["prefix", "name", "hp", "evolves_from", "illustrator", "flavor", "character", "effect"])
     $(id).addEventListener("input", changed);
   $("kindSel").addEventListener("change", () => { drawKind(); changed(); });
+  $("scratchBtn").addEventListener("click", () => $("scratchFile").click());
+  $("scratchFile").addEventListener("change", (e) => { if (e.target.files[0]) newScratch(e.target.files[0]); e.target.value = ""; });
+  for (const id of ["regMark", "cardSetCode", "cardNumber"]) $(id).addEventListener("input", changed);
+  $("raritySel").addEventListener("change", changed);
+  artEditor.wire();
   $("frameSel").addEventListener("change", changed);
   $("basicFrameSel").addEventListener("change", changed);
-  $("typeSel").addEventListener("change", changed);
+  $("typeSel").addEventListener("change", () => { drawType2($("type2Sel").value); changed(); });
+  $("type2Sel").addEventListener("change", changed);
   $("followBtn").addEventListener("click", followType);
   $("portrait").addEventListener("change", changed);         // a card id: render once it is typed in full
   $("stageSel").addEventListener("change", () => {
@@ -2225,7 +3504,16 @@ async function init() {
     if ($("stageSel").value !== "0" && !$("evolves_from").value.trim()) $("evolves_from").focus();
     changed();
   });
-  for (const id of ["weakValue", "resValue", "style", "showAttacks", "megaRule"]) $(id).addEventListener("change", changed);
+  for (const id of ["weakValue", "resValue", "style", "showAttacks", "megaRule", "keepLogo", "removeMedallion", "makeEx", "lostZone", "zGx", "zAce"]) $(id).addEventListener("change", changed);
+  // a Z-Crystal made ACE SPEC or not: the badge names the frame it is set on
+  $("zAce").addEventListener("change", () => { $("layoutBadge").textContent = $("zAce").checked
+    ? "→ Scarlet & Violet ACE SPEC" : state.current.gen9 ? "Trainer, set again" : "→ Scarlet & Violet Trainer";
+    drawAceSpec(); });
+  $("kindSel").addEventListener("change", drawAceSpec);
+  // a Pokémon V kept a V or restyled as ex: the form is the other layout's (kept as printed: no Stage, rule or style)
+  $("keepV").addEventListener("change", () => { readForm(); fillForm(); drawSet(); changed(); });
+  // a Pokémon VSTAR's VSTAR Power moved to its last Ability or its last attack: the blocks' labels follow
+  $("vstarPower").addEventListener("change", () => { readForm(); drawBlocks(); changed(); });
   for (const p of ["weak", "res"]) $(p + "Type").addEventListener("change", () => { drawSide(p); changed(); });
   $("foilOn").addEventListener("change", () => {
     autosave();
@@ -2259,12 +3547,39 @@ async function init() {
   $("publishSetBtn").addEventListener("click", (e) => publishSiteSet({ force: e.shiftKey }));
   $("cancelSetBtn").addEventListener("click", cancelSetJob);
   $("pushAllBtn").addEventListener("click", openPushAll);
+  wireArrange();
   $("pushAllCheckBtn").addEventListener("click", checkPushAll);
   $("pushAllCode").addEventListener("keydown", (e) => { if (e.key === "Enter") checkPushAll(); });
-  $("pushAllSendBtn").addEventListener("click", (e) => pushPlanned("push", e.shiftKey));
-  $("pushAllPublishBtn").addEventListener("click", (e) => pushPlanned("publish", e.shiftKey));
+  const forceOf = (e) => e.shiftKey || ($("pushAllExAgain").checked ? "ex" : false);   // shift: every card; the box: every ex
+  $("pushAllSendBtn").addEventListener("click", (e) => pushPlanned("push", forceOf(e)));
+  $("pushAllPublishBtn").addEventListener("click", (e) => pushPlanned("publish", forceOf(e)));
   $("pushAllCloseBtn").addEventListener("click", () => $("pushAllDlg").close());
   $("pushAllDlg").addEventListener("close", () => { planTicket += 1; pushPlan = null; });
+  $("engineAuto").checked = localStorage.getItem(ENGINE_AUTO) !== "0";
+  $("engineAuto").addEventListener("change", () => localStorage.setItem(ENGINE_AUTO, $("engineAuto").checked ? "1" : "0"));
+  $("engineListBtn").addEventListener("click", checkListInEngine);
+  $("engineTeachBtn").addEventListener("click", () => { if (engineOffer && engineOffer.length) teachEngine(engineOffer); });
+  $("engineCancelBtn").addEventListener("click", cancelEngineJob);
+  $("engineHold").checked = localStorage.getItem(ENGINE_HOLD) === "1";
+  $("engineHold").addEventListener("change", () => {
+    localStorage.setItem(ENGINE_HOLD, $("engineHold").checked ? "1" : "0");
+    holdEngineJob($("engineHold").checked);
+  });
+  $("engineTools").checked = localStorage.getItem(ENGINE_TOOLS) !== "0";
+  $("engineDock").classList.toggle("notools", !$("engineTools").checked);
+  $("engineTools").addEventListener("change", () => {
+    localStorage.setItem(ENGINE_TOOLS, $("engineTools").checked ? "1" : "0");
+    $("engineDock").classList.toggle("notools", !$("engineTools").checked);
+  });
+  $("engineGoBtn").addEventListener("click", () => { $("engineGoBtn").disabled = true; holdEngineJob(false); });
+  $("engineChat").addEventListener("submit", sendEngineMessage);
+  $("engineMsg").addEventListener("input", () => { $("engineSendBtn").disabled = $("engineMsg").disabled || !$("engineMsg").value.trim(); });
+  $("engineMsg").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) sendEngineMessage(e);
+  });
+  $("engineCloseBtn").addEventListener("click", () => { $("engineDock").hidden = true; });
+  $("engineHead").addEventListener("click", () => $("engineDock").classList.toggle("small"));
+  resumeEngineDock();
   $("pushLive").checked = localStorage.getItem(PUSH_LIVE) === "1";
   $("pushLive").addEventListener("change", () => {
     localStorage.setItem(PUSH_LIVE, $("pushLive").checked ? "1" : "0");

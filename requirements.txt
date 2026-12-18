@@ -5,3 +5,5 @@ opencv-python-headless>=4.9
 torch>=2.1
 # optional, for --tcglive scans from Pokemon TCG Live bundles
 # UnityPy>=1.10
+# optional, for the holofoil plates of Japanese cards (python -m svrestyle plates; the CPU build, as torch)
+# torchvision>=0.16

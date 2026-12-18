@@ -5,3 +5,7 @@ out/
 # Gill Sans is licensed: keep the .otf files outside the repo and point SVRESTYLE_FONTS at them.
 *.otf
 *.ttf
+# Local only: personal screenshots, files tests write through mocked paths, a test cache.
+Screenshots/
+MagicMock/
+/cache/

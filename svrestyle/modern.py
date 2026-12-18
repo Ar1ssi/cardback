@@ -6,7 +6,10 @@ was edited is taken off and set again in the same layouts the restyles use.
 - Stage, "Evolves from" and the evolution portrait: the Stage pieces sit at one place on every SV / ME card, so the
   ones that changed are pasted over (stage.py); back to Basic they are taken off and the BASIC tab set. A Stage card
   keeps its own strip (Mega ex cards end it under their badge): the old "Evolves from" line is found like the name and
-  rebuilt from the strip's own shading, row by row and column by column (fill_strip).
+  rebuilt from the strip's own shading, row by row and column by column, read off the strip's body (fill_strip,
+  strip_body); where it runs onto an ex card's slanted end, the end's edge is followed under it (fill_slant).
+- A Trainer's Pokemon's name ("Steven’s Metagross") sets the Trainer's name smaller, as a regional prefix
+  (compose.name_parts).
 - Abilities and attacks: ex prints do not stack their blocks by one rule, so the old block is found on the card
   instead: everything in the text zone that stands out from the panel behind it (text, cost icons, the Ability
   badge); on a textured panel (Ancient and Future prints), only what stands out round the old block (moves_off).
@@ -16,28 +19,36 @@ was edited is taken off and set again in the same layouts the restyles use.
   keyline when the text is outlined: over full art, on Ancient and Future Pokemon).
 - Type: a regular card's print is lifted off its type's frame and set on the new type's (retype.py), in the new type's
   ink; what is set again takes that ink too. A Mega ex is recoloured on its own print first (megaretype.py), and that
-  print is the card as printed for every other edit.
+  print is the card as printed for every other edit. A second type (dual.py) is the card set on each of its types
+  (dual.renders: card["dual"]), each with both icons in place of the print's one (paired), put together along a slant.
 - Abilities and attacks whose Energy types or damages alone change (costs, {X} in effect text, a damage) keep their
   print: the icons, symbols and figures are set again where they are printed (inplace.py).
 - The Mega Evolution rule ("mega_rule", megarule.py) is set over the print, under the "Evolves from" strip; a Mega ex
   print keeps its own badge on top of it. Nothing is taken off for it.
+- A Trainer's Pokemon's medallion (its Trainer's portrait in a ring over the art window's corner, medallion.py) is
+  kept ("medallion": True); False takes it off the print every other edit starts from (print_of).
+- A Black White Rare (Black Bolt's and White Flare's monochrome Victini, Zekrom ex and Reshiram ex) is edited in its
+  own palette (bwr.py): its words and icons off the print as glyphs, set again in its ink and keyline, its type the
+  name-bar icon alone.
 What is taken off is rebuilt by LaMa (cached per print and set of edited parts), except in the weakness row, which
 is filled along its pixel rows (fill_band), and on the "Evolves from" strip (fill_strip). Energy written {G}, {R} ...
 in effect text prints as its symbol.
 """
 import functools
 import hashlib
+import json
 import warnings
 
 import cv2
 import numpy as np
 
-from . import (cache, compose, edit, frame, inpaint, inplace, layers, mecompose, megaretype, megarule, meframe, retype,
-               stage, tcg)
-from .imaging import dilate, fill_holes, load_rgba, luminance, save_rgba
+from . import (bwr, cache, compose, dual, edit, frame, inpaint, inplace, irex, japanese, japrint, layers, logo30, lostzone, mecompose, medallion,
+               megaretype, megarule, meframe, retype, stage, tcg)
+from .imaging import dilate, fill_holes, grow, load_rgba, luminance, save_rgba
+from .typeset import extent as _extent
 
 W, H = 733, 1024
-MODERN = ("sv", "me")
+MODERN = ("sv", "me", "30th")   # 30th: the 30th Celebration prints in the Mega Evolution frame
 GROUPS = {"name": ("prefix", "name", "hp"), "moves": ("abilities", "attacks"),
           "row": ("weakness", "resistance", "retreat"), "stage": ("stage", "evolves_from", "portrait"),
           "type": ("type",), "rule": ("mega_rule",)}
@@ -60,7 +71,7 @@ GHOST_RING = (3, 9)    # px: that panel is read this far out from the blot
 GHOST_MIN = 80         # px: smaller standouts are the panel's own grain
 GHOST_MAX = 4000       # px: bigger standouts are not blots (art LaMa rebuilt)
 GHOST_GROW = 5         # px around a blot covered too: its soft edge is not caught as standing out
-CLEAN_VERSION = 24     # bump when cleaned() changes what it makes, so cached cleanups are made again
+CLEAN_VERSION = 26     # bump when cleaned() changes what it makes, so cached cleanups are made again
 ICON_SHADOW = 3        # px: a printed row icon's shadow reaches this far out (and down) from it
 # The composers stack a block of abilities and attacks by their own rule, which ex prints do not keep: where the old
 # block is printed, its layout is moved onto the print, move by move and then line by line (moves_as_printed).
@@ -83,6 +94,14 @@ KEYLINE_RING = 2     # px: an outline is read this far out from the glyphs
 KEYLINE_MAX = 6      # px: and measured out to this far, ring by ring (full art's run 2.4 to 3.1 px, me02-109, sv03.5-199)
 KEYLINE_NEAR = 60    # RGB off the outline's colour a ring pixel of it lies within
 INK_SNAP = 48        # RGB distance within which a measured ink is the stock ink (white, DARK_INK)
+# The name's and HP's ink are read where the composers set the printed ones again (they lie on the print's within a
+# pixel or two): the fill from the strokes' insides (coverage past NAME_CORE, a pixel in), all within NAME_LIKE of one
+# colour for at least NAME_LIKE_SHARE of them (else the type's ink is kept). An outline is the second ring of pixels
+# round the fill's shapes (the first is anti-aliasing) when it lies OUTLINE_OFF RGB off every blend of the fill and what
+# lies NAME_AROUND px out: a Mega ex's yellow name in its dark outline (every rarity), a full art's or an Illustration
+# Rare's dark name and HP in a white one, an Ultra Rare's dark HP in a white one.
+NAME_CORE, NAME_LIKE, NAME_LIKE_SHARE, NAME_AROUND, OUTLINE_OFF = 0.9, 70, 0.6, 6, 30
+OUTLINE_STEP = 0.25  # px: the outline's keyline radius is fitted in these steps (outline_width)
 BAND_GAP, BAND_SAMPLE = 3, 6   # px: weakness-row gaps take their colour this far out, from this many pixels
 BAND_REACH = 24      # px past BAND_GAP those pixels are looked for
 BAND_SMOOTH = 5      # rows a weakness-row gap's blend is the median over
@@ -92,15 +111,34 @@ BAND_PIECE = 16      # px: gaps take their grain in square pieces this size, eac
 PRINT_GROW = 2       # px: print, icons whole, grown by its soft edge, is kept out of that grain
 PRINT_DIFF = 70      # how far print stands out from the weakness row; its grain stays under (sv10.5b-046: 52)
 # The old "Evolves from" line is taken off its strip STRIP_GROW px further than it is found (its faint soft edge), and
-# the strip's shading read over STRIP_REACH px either side of it, from rows holding at least STRIP_MIN[0] pixels clear
-# of print and columns holding STRIP_MIN[1], the column shading averaged over STRIP_SMOOTH px.
-STRIP_GROW, STRIP_REACH, STRIP_MIN, STRIP_SMOOTH, STRIP_ROUNDS = 1, 60, (6, 3), 5, 5
+# the strip's shading read off its body (strip_body): each row's median there, LETTER_CLEAR px clear of the letters'
+# cores (luminance under LETTER_CORE; the soft edge and light keyline round them lie within it), and the column
+# shading from the columns clear of the old line (a column clear only above its letters reads their keyline),
+# averaged over STRIP_SMOOTH px.
+STRIP_GROW, STRIP_SMOOTH, LETTER_CORE, LETTER_CLEAR = 1, 5, 60, 4
+# The strip's body: from BODY_X (right of the ring's rim) each of its rows runs flat (one picture on every print of a
+# frame), to where they leave it: an ex card's slanted end (x 390-416), a regular card's curl up into its swoosh (x
+# ~478), a Mega ex's badge (x 408). There a column right of the old line lies over BODY_STEP levels off the rows'
+# shade in more than BODY_ROWS of them. (A Trainer's Pokemon's line runs to x 380, Team Rocket's ex to the slanted
+# end: shading read past it was the end's, darker; sv10-104, sv10-122, sv10-145. The prints' own "print" there,
+# _strong_print, is two thirds of the strip's rows: the strip's lit bands stand out from the bar and art round it.)
+BODY_X, BODY_STEP, BODY_ROWS = 136, 12, 1
+BODY_PAST = 6        # px past the old line a row with nothing clear round its letters reads its shade from
+# An ex card's slanted end: its edge falls EDGE_SLOPE px of x per row going down (sv10-003: 418 at row 97 to 390 at
+# 115, -1.5), fitted on at least EDGE_ROWS rows over as many rows, each found within EDGE_REACH px past the old line;
+# the bevel along it starts EDGE_BEVEL px inside it.
+EDGE_SLOPE, EDGE_ROWS, EDGE_REACH, EDGE_BEVEL = (-3.0, -0.5), 4, 40, 4
+SLANT_REACH, SLANT_APART = 8, 20   # px either side of the edge its profile is read over; levels apart its two shades
 RING_SHADE = 4       # px: the ring's soft shadow on the card, past its cut-out
 BORDER_X = 26        # px: the plain silver card border on the left, which the Stage ring overlaps
 
 
 def is_modern(card_id):
-    return isinstance(card_id, str) and card_id.startswith(MODERN)
+    """A Scarlet & Violet or Mega Evolution card (a Classic Collection reprint, 30th-c, prints an older frame); a
+    Japanese one too (japanese.is_modern: its print is its English print, japrint.py)."""
+    if japanese.is_japanese(card_id):
+        return japanese.is_modern(card_id)
+    return isinstance(card_id, str) and card_id.startswith(MODERN)         and card_id.rsplit("-", 1)[0] not in tcg.CLASSIC_SETS
 
 
 def read_card(card_id):
@@ -125,7 +163,8 @@ def read_card(card_id):
     evolves = edit.printed(c.get("evolveFrom")) if c["stage"] != "Basic" else ""
     card = {
         "id": card_id, "family": "ex" if ex else "regular", "type": types[0], "prefix": prefix,
-        "name": base[len(prefix):].strip(), "hp": str(c.get("hp", "")),
+        # as printed (a curly apostrophe: "Steven’s Metagross"), as edit.apply sets it, so an unedited name reads unedited
+        "name": edit.printed(base[len(prefix):].strip()), "hp": str(c.get("hp", "")),
         "stage": {"Basic": 0, "Stage1": 1, "Stage2": 2}[c["stage"]],
         "evolves_from": evolves, "portrait": "", "portrait_of": evolves or None,
         "abilities": c.get("abilities") or [], "attacks": c.get("attacks") or [],
@@ -135,9 +174,31 @@ def read_card(card_id):
         "illustrator": c.get("illustrator") or "", "reg_mark": c.get("regulationMark") or "",
         "rarity": mecompose.rarity_symbol(c.get("rarity")),
     }
-    if ex:              # a Mega ex can change type on its own print (edit.retypes)
+    if bwr.carries(card_id):    # a Black White Rare: its frame carries no type colour, only its icon (bwr.py)
+        card["retype"] = True
+        card["tera"] = False
+        card["weakness"] = card["weakness"] or bwr.weakness(card_id, card["family"])   # TCGdex leaves it out
+    elif ex:            # a Mega ex can change type on its own print (edit.retypes)
         card["retype"] = megaretype.supports(card_id, card)
+        card["tera"] = is_tera(card_id)
+    if logo30.carries(card_id):         # the 30th Celebration logo: taken off unless the edits keep it
+        card["logo"] = edit.LOGO_DEFAULT
+    if medallion.carries(card_id):      # a Trainer's Pokemon's medallion: kept unless the edits take it off
+        card["medallion"] = True
+    if irex.carries(card_id, c):        # an Illustration Rare: kept one-Prize unless the edits make it ex
+        card["make_ex"] = False
+    if lostzone.prints_regular(card_id, c, card):    # a regular frame: the Lost Zone ribbons offered (none printed)
+        card["lost_zone"] = False
     return card
+
+
+def is_tera(card_id):
+    """Whether the print is a Tera ex (its Tera rule boxed under the name bar, megaretype.tera): the rule plays on
+    whatever is edited (export.py). TCGdex has no field for it; a print not to be had is not."""
+    try:
+        return megaretype.tera(card_id)
+    except (ValueError, cache.DownloadError):
+        return False
 
 
 def changed(original, card):
@@ -147,16 +208,17 @@ def changed(original, card):
 
 
 # ---------------------------------------------------------------- drawing, the same way for finding and setting
-def _name(canvas, card, logo=None):
+def _name(canvas, card, logo=None, inks=None):
+    """inks: {"name" | "hp": (fill, keyline)} as the print sets them (name_inks); default the type's ink."""
     prof = frame.profile(card["type"])
     if card["family"] == "ex":
-        return compose.name_bar_text(canvas, card, prof, ex=True, logo=logo)
-    return compose.name_bar_text(canvas, card, prof, ex=False, name_right_limit=meframe.NAME_RIGHT_LIMIT)
+        return compose.name_bar_text(canvas, card, prof, ex=True, logo=logo, inks=inks)
+    return compose.name_bar_text(canvas, card, prof, ex=False, name_right_limit=meframe.NAME_RIGHT_LIMIT, inks=inks)
 
 
 def _moves(canvas, card, fill, edge=None, symbol=None):
     if card["family"] == "ex":
-        return compose.text_block(canvas, card, fill, edge, symbol=symbol)
+        return compose.text_block(canvas, card, fill, edge, symbol=symbol, min_tracking=compose.EX_MIN_TRACK)
     return compose.text_block(canvas, card, fill, edge, layout=mecompose.me_layout,
                               name_to_body=mecompose.NAME_TO_BODY, fit_tracking=mecompose.BODY_FIT_TRACK,
                               min_tracking=mecompose.BODY_MIN_TRACK,
@@ -193,7 +255,7 @@ def row_on(original, card):
 
 
 def _evolves(canvas, card):
-    stage.evolves_line(canvas, card["evolves_from"], min(stage.EVOLVES_RIGHT, stage.strip_end(card) - stage.STRIP_PAD))
+    stage.evolves_line(canvas, card["evolves_from"], stage.evolves_right(card))
 
 
 def _drawn(draw, card, *args):
@@ -236,11 +298,49 @@ def moves_ink(scan, family):
     return ink_in(scan, MOVES_ZONE[family])
 
 
+_as_printed = cache.Recent(48 << 20)      # moves_as_printed's last answers, by the print's text zone and the card
+_inks = cache.Recent(16 << 20)            # ink_in's last answers, by the pixels of its box
+
+
 def moves_as_printed(scan, original):
     """The composers' block of the original's abilities and attacks (_drawn of _moves: coverage by kind) moved onto
     its print: each move up or down to where the print's ink lies under it, then each of its lines a little further.
     Set where the composers set it, the old cost icons and badge would be looked for where the print has none
-    (me02.5-152: its Ability lies 53 px above, its attack 23)."""
+    (me02.5-152: its Ability lies 53 px above, its attack 23).
+    A render asks this four times (what to take off, the ink, the plate's blocks) and the answer hangs only on the
+    card as printed and the print's text zone, not on the edit: the last answers are kept (each kind as the part
+    that is not zero), every answer a caller's own arrays."""
+    x0, y0, x1, y1 = MOVES_ZONE[original["family"]]
+    try:
+        key = cache.digest(scan[y0:y1, x0:x1, :3],
+                           json.dumps(original, sort_keys=True, ensure_ascii=False, default=repr))
+    except (TypeError, ValueError):
+        return _moves_as_printed(scan, original)
+    held = _as_printed.get(key)
+    if held is None:
+        # its making may warn (the print's own block run taller than the panel): every warning noted, whatever
+        # filters are in force, and given again below as the making gave them
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            made = _moves_as_printed(scan, original)
+        maps = {}
+        for kind, v in made.items():
+            box = _extent(v) if v.ndim == 2 else (0, v.shape[0], 0, v.shape[1])
+            maps[kind] = (v.shape, v.dtype, box, None if box is None else v[box[0]:box[1], box[2]:box[3]].copy())
+        held = (maps, [w.message for w in caught])
+        _as_printed.put(key, held, sum(0 if part is None else part.nbytes for *_, part in maps.values()))
+    else:
+        made = {}
+        for kind, (shape, dtype, box, part) in held[0].items():
+            made[kind] = np.zeros(shape, dtype)
+            if box is not None:
+                made[kind][box[0]:box[1], box[2]:box[3]] = part
+    for message in held[1]:
+        warnings.warn(message)
+    return made
+
+
+def _moves_as_printed(scan, original):
     drawn = _drawn(_moves, original, compose.WHITE)
     cover = dilate(_cover(drawn, tuple(drawn)) > 0.3, 1)        # the print's letters are not quite the composers'
     lines = _lines(cover)
@@ -316,14 +416,19 @@ def ink_in(scan, box, holes=True):
     """What stands out from the background inside box (x0, y0, x1, y1); holes: with what it encloses (icon
     middles). -> bool HxW"""
     x0, y0, x1, y1 = box
-    rgb = np.clip(scan[..., :3], 0, 255).astype(np.uint8)
-    pad = MEDIAN
-    crop = cv2.copyMakeBorder(rgb[y0:y1, x0:x1], pad, pad, pad, pad, cv2.BORDER_REFLECT)
-    background = cv2.medianBlur(crop, MEDIAN)
-    diff = np.abs(crop.astype(np.int16) - background.astype(np.int16)).max(axis=2)
-    ink = (diff > INK_DIFF).astype(np.uint8)
-    ink = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((INK_CLOSE, INK_CLOSE), np.uint8))
-    ink = (fill_holes(ink > 0) if holes else ink > 0)[pad:-pad, pad:-pad]
+    rgb = np.ascontiguousarray(np.clip(scan[y0:y1, x0:x1, :3], 0, 255).astype(np.uint8))
+    # (only the box's pixels count, and a render asks about the same box of the same print several times: kept)
+    key = cache.digest(rgb, bool(holes), MEDIAN, INK_DIFF, INK_CLOSE)
+    ink = _inks.get(key)
+    if ink is None:
+        pad = MEDIAN
+        crop = cv2.copyMakeBorder(rgb, pad, pad, pad, pad, cv2.BORDER_REFLECT)
+        background = cv2.medianBlur(crop, MEDIAN)
+        diff = np.abs(crop.astype(np.int16) - background.astype(np.int16)).max(axis=2)
+        ink = (diff > INK_DIFF).astype(np.uint8)
+        ink = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((INK_CLOSE, INK_CLOSE), np.uint8))
+        ink = (fill_holes(ink > 0) if holes else ink > 0)[pad:-pad, pad:-pad].copy()
+        _inks.put(key, ink, ink.nbytes)
     out = np.zeros((H, W), bool)
     out[y0:y1, x0:x1] = ink
     return out
@@ -361,11 +466,11 @@ def _glyphs(ink):
     return np.isin(labels, lined)
 
 
-def _stock(rgb):
-    """The stock ink a measured colour is, or the colour itself."""
-    for stock in (compose.WHITE, np.array(frame.DARK_INK, np.float32)):
+def _stock(rgb, stocks=()):
+    """The stock ink a measured colour is (white, DARK_INK, or one of stocks), or the colour itself."""
+    for stock in (compose.WHITE, np.array(frame.DARK_INK, np.float32), *stocks):
         if float(np.linalg.norm(rgb - stock)) <= INK_SNAP:
-            return stock
+            return np.asarray(stock, np.float32)
     return rgb.astype(np.float32)
 
 
@@ -425,6 +530,85 @@ def keyline_width(glyphs, seen, colour):
         return compose.LIGHT_KEYLINE[1]
     last = max(full)
     return last + (shares[last] if last < len(shares) else 0.0)
+
+
+def _off_blend(p, a, b):
+    """RGB distance of colour p from every blend of colours a and b."""
+    d = b - a
+    t = float(np.clip(np.dot(p - a, d) / max(float(np.dot(d, d)), 1.0), 0, 1))
+    return float(np.linalg.norm(p - (a + t * d)))
+
+
+def outline_width(shapes, seen, colour, around, cover):
+    """The keyline radius (px) that sets an outline in colour as the print has it round its fill's shapes, what lies
+    round it being around: ring by ring out from the second (the first is anti-aliasing), the print's share of the
+    outline against what lies round it, and the keyline typeset.stamp grows round cover (the composers' fill) at each
+    radius, fitted. (keyline_width counts a ring's pixels near the outline's colour: a dark outline on dark art would run
+    on into the art; and the grown keyline is not whole as far out as the radius says.)"""
+    d = colour - around
+    rings = lambda m: [dilate(m, r) & ~dilate(m, r - 1) for r in range(2, KEYLINE_MAX + 1)]
+    printed = [float(np.clip(np.dot(np.median(seen[ring], axis=0) - around, d) / max(float(np.dot(d, d)), 1.0), 0, 1))
+               if ring.any() else 0.0 for ring in rings(shapes)]
+    mine = rings(cover > 0.5)
+    fits = {radius: sum((float(np.median(grow(cover, radius)[ring])) - p) ** 2 for ring, p in zip(mine, printed)
+                        if ring.any())
+            for radius in np.arange(1.0, KEYLINE_MAX + 0.01, OUTLINE_STEP)}
+    return float(min(fits, key=fits.get))
+
+
+_set_inks = cache.Recent(1 << 20)         # set_ink's last answers, by the print and the coverage
+
+
+def set_ink(scan, cover):
+    """The ink a name or HP is printed in, read where the composers set it again (cover: their coverage of it): (fill
+    RGB, keyline (RGB, px, opacity) or None), or None when the strokes' insides are not of one colour. Kept by the
+    print and the coverage (a card set again after an edit to its text has the same name on the same print)."""
+    key = cache.digest(scan[..., :3], cover)
+    held = _set_inks.get(key)
+    if held is None:
+        held = (_set_ink(scan, cover),)
+        _set_inks.put(key, held, 256)
+    ink = held[0]
+    if ink is None:
+        return None
+    fill, edge = ink
+    return fill.copy(), edge and (edge[0].copy(), edge[1], edge[2])
+
+
+def _set_ink(scan, cover):
+    rgb = scan[..., :3].astype(np.float32)
+    core = cv2.erode((cover > NAME_CORE).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    if core.sum() < GLYPH_MIN:
+        return None
+    fill = np.median(rgb[core], axis=0)
+    like = np.abs(rgb - fill).max(-1) < NAME_LIKE
+    if float(like[core].mean()) < NAME_LIKE_SHARE:
+        return None
+    n, labels = cv2.connectedComponents((dilate(cover > 0.05, REACH) & like).astype(np.uint8))
+    hit = np.unique(labels[core & like])
+    shapes = np.isin(labels, hit[hit > 0])                   # the fill's own shapes: what touches the strokes' insides
+    ring = lambda r: dilate(shapes, r) & ~dilate(shapes, r - 1)
+    around = np.median(rgb[ring(NAME_AROUND)], axis=0)
+    second = np.median(rgb[ring(2)], axis=0)
+    edge = None
+    if _off_blend(second, fill, around) > OUTLINE_OFF:
+        colour = _stock(second)
+        edge = (colour, outline_width(shapes, rgb, colour, around, cover), compose.LIGHT_KEYLINE[2])
+    return _stock(fill, (megaretype.NAME_FILL,)), edge
+
+
+def name_inks(scan, original):
+    """{"name" | "hp": (fill, keyline)}: the inks the print sets its name and HP in (set_ink), for _name; a kind not
+    read is left out (it takes the type's ink)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")            # the printed name's fit was reported when the card was set
+        drawn = _drawn(_name, original)
+    out = {}
+    for kind in ("name", "hp"):
+        ink = set_ink(scan, drawn[kind]) if kind in drawn else None
+        if ink is not None:
+            out[kind] = ink
+    return out
 
 
 def ink_colour(scan, where):
@@ -504,20 +688,21 @@ def taken_off(card_id, original, groups, card=None, scan=None):
     return dilate(mask, MARK_GROW), row
 
 
-def fill_band(img, where):
+def fill_band(img, where, keep=None):
     """Fill the `where` pixels of the weakness row along each pixel row: every gap blends from the colour just left of
     it to the colour just right of it (BAND_SAMPLE px a little way out, skipping print). The row's lines run across,
     so this keeps them whole; LaMa would copy the labels into the gap, 2-D inpainting draws crosses. Each pixel's
     blend off the bars' rules is the median of the BAND_SMOOTH rows' about it within BAND_STEP of most of them (a
     row's end colours are a few pixels each: alone they streak, or catch a shadow). The
     blend then takes on the band's grain: each BAND_PIECE px square piece of a gap copies the grain of the same
-    shape of band beside it, the nearest that holds no print (the bars' rules and the band's own specks are band)."""
+    shape of band beside it, the nearest that holds no print (the bars' rules and the band's own specks are band).
+    keep: bool HxW of print kept beside the gaps the blend must not sample (light print the print finder passes)."""
     out = img.copy()
     rows = np.flatnonzero(where.any(axis=1))
     if not len(rows):
         return out
     printed, rules = _strong_print(img, rows[0], rows[-1] + 1)
-    skip = where | printed
+    skip = where | printed if keep is None else where | printed | keep
     pieces, shifts = _band_pieces(where, skip)
     blend = np.full(img.shape[:2] + (3,), np.nan, np.float32)
     for y in rows:
@@ -553,32 +738,158 @@ def fill_band(img, where):
     return out
 
 
+def row_shade(rgb, keep):
+    """Each row's shade: the median of its pixels kept (n x w x 3, n x w bool -> n x 3; NaN where none are)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return np.nanmedian(np.where(keep[..., None], rgb, np.nan), axis=1)
+
+
+def _rows_known(shade):
+    return stage.fill_gaps(shade, ~np.isnan(shade).any(axis=1))
+
+
+def _leaves(lum, shade, keep):
+    """bool per column: two columns in a row from here whose pixels kept lie over BODY_STEP off the rows' shade in more
+    than BODY_ROWS of them."""
+    with np.errstate(invalid="ignore"):                    # rows of no known shade compare False
+        off = (keep & (np.abs(lum - shade[:, None]) > BODY_STEP)).sum(axis=0) > BODY_ROWS
+    return off & np.r_[off[1:], True]
+
+
+def strip_body(img, rows, where):
+    """(x0, x1, shade): the strip's body on these rows (a slice), where they run flat, and each row's shade there
+    (row_shade, clear of the letters: between and round them, and past them): from BODY_X to where its rows leave the
+    shade (_leaves), or the strip box's end. Looked for in the old line's (where) stretch against the body's first
+    columns (a Team Rocket's ex line runs onto the slanted end), then past the line."""
+    end = stage.STRIP[2]
+    taken = np.flatnonzero(where[rows, :end].any(axis=0))
+    start = max(BODY_X + 1, taken.max() + 1 if len(taken) else 0)
+    rgb = img[rows, :end, :3].astype(np.float32)
+    lum = rgb.mean(axis=-1)
+    keep = ~dilate(lum < LETTER_CORE, LETTER_CLEAR)
+    keep[:, :BODY_X] = False
+    first = row_shade(rgb[:, BODY_X:BODY_X + BODY_PAST], keep[:, BODY_X:BODY_X + BODY_PAST]).mean(axis=-1)
+    inside = _leaves(lum[:, :start], first, keep[:, :start])
+    if inside.any():
+        body1 = int(np.argmax(inside))
+    else:
+        shade = row_shade(rgb[:, :start], keep[:, :start])     # the line's own stretch: the strip round its letters,
+        past = row_shade(rgb[:, start:start + BODY_PAST], keep[:, start:start + BODY_PAST])   # else just past them
+        shade = _rows_known(np.where(np.isnan(shade), past, shade)).mean(axis=-1)
+        off = _leaves(lum[:, start:], shade, np.ones_like(keep[:, start:]))
+        body1 = start + int(np.argmax(off)) if off.any() else end
+    keep[:, body1:] = False
+    return BODY_X, body1, _rows_known(row_shade(rgb, keep))
+
+
+def strip_past(img, line):
+    """(bool HxW, slant or None): what of the old "Evolves from" line (bool HxW) lies past its strip's body, on an ex
+    card's slanted end (Team Rocket's lines run onto it): no flat shading to fill it with (fill_strip). The end's edge
+    is a straight slant: where it shows past the line (rows whose body runs on past it, to where they leave its shade:
+    _edges) it is fitted, and followed under the line; its bevel starts EDGE_BEVEL px inside it. slant: (slope, at,
+    first row, each row's body shade, the first column past the line) for fill_slant. Without a slant to follow, the
+    body ends at one column (strip_body), and LaMa rebuilds what lies past it (slant None)."""
+    shape = stage.strip_shape(img)
+    where = dilate(line, STRIP_GROW) & shape
+    ys = np.flatnonzero(where.any(axis=1))
+    out = line & shape
+    if not len(ys):
+        return out, None
+    y0, y1 = ys.min(), ys.max() + 1
+    _, body1, shade = strip_body(img, slice(y0, y1), where)
+    start = int(np.flatnonzero(where.any(axis=0)).max()) + 1
+    edges = _edges(img[y0:y1, :stage.STRIP[2], :3].astype(np.float32).mean(axis=-1), shade.mean(axis=-1), start)
+    seen = np.flatnonzero(edges >= 0)
+    if len(seen) >= EDGE_ROWS and seen.max() - seen.min() >= EDGE_ROWS:
+        slope, at = np.polyfit(seen + y0, edges[seen], 1)
+        if EDGE_SLOPE[0] <= slope <= EDGE_SLOPE[1]:          # the slanted end: x falls going down
+            for y in range(y0, y1):
+                out[y, :max(0, int(np.floor(slope * y + at)) - EDGE_BEVEL)] = False
+            return out, (float(slope), float(at), int(y0), shade, start)
+    out[:, :body1] = False
+    return out, None
+
+
+def fill_slant(img, where, slant):
+    """Fill the `where` pixels of an ex card's slanted strip end (strip_past) as the end is drawn: each row runs from
+    its body's shade to the end piece's across the edge, by one profile (a light bevel, a dark line): measured, as the
+    share of the way from the one to the other at each distance from the fitted edge, on the rows whose edge shows
+    past the old line (SLANT_REACH px either side of it; rows whose two shades lie SLANT_APART levels apart), and
+    followed on the rows whose edge lies under it. The end piece's shade is read past the profile, and past the line."""
+    slope, at, y0, shade, start = slant
+    out = img.copy()
+    rgb = img[..., :3].astype(np.float32)
+    cols = np.arange(img.shape[1], dtype=np.float32)
+    reach = np.arange(-SLANT_REACH, SLANT_REACH + 1, dtype=np.float32)
+
+    def end_of(y, edge):
+        x = int(max(start, np.ceil(edge + SLANT_REACH)))
+        return np.median(rgb[y, x:x + SLANT_REACH], axis=0)
+
+    shares = []
+    for i, body in enumerate(shade):
+        y, edge = y0 + i, slope * (y0 + i) + at
+        if edge - SLANT_REACH < start:                     # its edge lies under the old line
+            continue
+        end = end_of(y, edge)
+        apart = float(end.mean() - body.mean())
+        if abs(apart) >= SLANT_APART:
+            lum = rgb[y].mean(axis=-1)
+            shares.append((np.interp(edge + reach, cols, lum) - body.mean()) / apart)
+    if not shares:
+        return inpaint.inpaint(img, dilate(where, STRIP_GROW))
+    profile = np.median(shares, axis=0)
+    for y in np.flatnonzero(where.any(axis=1)):
+        if not y0 <= y < y0 + len(shade):
+            continue
+        xs = np.flatnonzero(where[y])
+        edge = slope * y + at
+        body, end = shade[y - y0], end_of(y, edge)
+        share = np.interp(xs - edge, reach, profile, left=0.0, right=1.0)
+        out[y, xs, :3] = body + share[:, None] * (end - body)
+    return out
+
+
+def _edges(lum, shade, start):
+    """Per row (lum: rows x w), the first column right of the old line (from start) that leaves the row's shade by
+    BODY_STEP, where the row is the body's just past the line; -1 elsewhere (the edge lies under the line or past
+    EDGE_REACH)."""
+    out = np.full(len(lum), -1)
+    for i, (row, s) in enumerate(zip(lum, shade)):
+        off = np.abs(row[start:start + EDGE_REACH] - s) > BODY_STEP
+        if len(off) and not off[0] and off.any():
+            out[i] = start + int(np.argmax(off))
+    return out
+
+
 def fill_strip(img, where):
     """Fill the `where` pixels of the "Evolves from" strip (its old line taken off) with the strip's own shading. The
     strip is lit in bands that run along it (a highlight, the body, a darker lower edge), each a little lighter or
-    darker from place to place along it: so a pixel is its row's shade plus its column's, both read off the strip
-    about the line where it is clear of print, as stage.blank_tab reads the tab's. (Blending along the rows, as
-    fill_band does, takes the ring's rim left of the line and the letters' soft edges between its words.) The fill
-    then takes on the strip's grain, each piece from the nearest clean stretch of strip, as fill_band's gaps do."""
+    darker from place to place along it: so a pixel is its row's shade (strip_body) plus its column's, read off the
+    strip's body clear of the old line, as stage.blank_tab reads the tab's. (Blending along the rows, as fill_band
+    does, takes the ring's rim left of the line and the letters' soft edges between its words; past the body an ex
+    card's slanted end is darker.) The fill then takes on the strip's grain, each piece from the nearest clean stretch
+    of its body, as fill_band's gaps do."""
     out = img.copy()
     where = dilate(where, STRIP_GROW) & stage.strip_shape(img)
     ys, xs = np.nonzero(where)
     if not len(ys):
         return out
     y0, y1 = ys.min(), ys.max() + 1
-    x0, x1 = max(stage.STRIP[0], xs.min() - STRIP_REACH), min(stage.STRIP[2], xs.max() + 1 + STRIP_REACH)
-    printed, _ = _strong_print(img, y0, y1)
-    skip = where | printed
+    body0, body1, by_row = strip_body(img, slice(y0, y1), where)
+    x0, x1 = min(body0, xs.min()), max(body1, xs.max() + 1)
+    skip = where.copy()
+    skip[:, :body0] = True                          # the shading is read off the body alone: not past its ends, nor
+    skip[:, body1:] = True                          # where a row leaves its shade (a slanted end's first pixels)
+    skip[y0:y1] |= np.abs(img[y0:y1, :, :3].mean(axis=-1) - by_row.mean(axis=-1)[:, None]) > BODY_STEP
     seen = img[y0:y1, x0:x1, :3].astype(np.float32)
     clean = ~skip[y0:y1, x0:x1]
     values = np.where(clean[..., None], seen, np.nan)
-    by_column = np.zeros((x1 - x0, 3), np.float32)
-    with warnings.catch_warnings():                 # rows / columns with no clean pixels: filled after
+    with warnings.catch_warnings():                 # columns with no clean pixels: filled after
         warnings.simplefilter("ignore", RuntimeWarning)
-        for _ in range(STRIP_ROUNDS):
-            by_row = stage.fill_gaps(np.nanmedian(values - by_column[None], axis=1), clean.sum(1) >= STRIP_MIN[0])
-            by_column = stage.fill_gaps(np.nanmedian(values - by_row[:, None], axis=0), clean.sum(0) >= STRIP_MIN[1])
-            by_column = cv2.blur(by_column[None], (STRIP_SMOOTH, 1))[0]
+        by_column = stage.fill_gaps(np.nanmedian(values - by_row[:, None], axis=0), clean.all(axis=0))
+    by_column = cv2.blur(by_column[None], (STRIP_SMOOTH, 1))[0]
     shade = np.full(img.shape[:2] + (3,), np.nan, np.float32)
     shade[y0:y1, x0:x1] = by_row[:, None] + by_column[None]
     out[where, :3] = shade[where]
@@ -750,7 +1061,10 @@ def cleaned(card_id, original, groups, card=None, scan=None):
         art = patch_blots(art, blots, mask)
     if row.any():
         line = row & stage.strip_shape(art)               # the old "Evolves from" line, on its strip
-        art = fill_strip(fill_band(art, row & ~line), line)
+        past, slant = strip_past(art, line)               # ... and on an ex card's slanted end
+        art = fill_band(fill_strip(art, line & ~past), row & ~line)
+        if past.any():
+            art = fill_slant(art, past, slant) if slant else inpaint.inpaint(art, dilate(past, STRIP_GROW))
     border = mask.copy()
     border[:, BORDER_X:] = False
     if border.any():                 # LaMa leaves blotches on the plain border: it shades only from top to bottom
@@ -795,27 +1109,58 @@ def _recoloured(card_id, type_name):
 
 def print_of(card_id, original, card, record=True):
     """(the print the edits start from, the card as that print has it): the card's own scan; a Mega ex whose type
-    changes, its print recoloured on the new type (megaretype), which is then the card as printed. record: the words
-    it re-inked go to layers (megaretype.WORDS), for the plates."""
+    changes, its print recoloured on the new type (megaretype), which is then the card as printed. A card that takes
+    its Trainer's medallion off starts from that print without it (medallion.off: the frame under it set again, the art
+    rebuilt round the recoloured print's). record: the words it re-inked go to layers (megaretype.WORDS), for the
+    plates."""
     scan = tcg.scan(card_id)
-    if original["family"] != "ex" or not original.get("retype") or card["type"] == original["type"]:
-        return scan, original
+    if (original["family"] != "ex" or not original.get("retype") or card["type"] == original["type"]
+            or bwr.carries(card_id)):           # a Black White Rare's type is its icon alone: the print stays
+        return medallion.off(scan, card_id, card), original
     out, words = _recoloured(card_id, card["type"])
     if record and words is not None:
         with layers.kind(megaretype.WORDS):
             layers.record(words)
-    return out.copy(), dict(original, type=card["type"])
+    return medallion.off(out.copy(), card_id, card), dict(original, type=card["type"])
+
+
+def paired(canvas, card, scan):
+    """A dual-type card's render on one of its types (dual.renders, card["dual"]): the print's icon taken off (with
+    the white ring a full-art print sets round it), both types' icons set in its place. scan: the print."""
+    if not card.get("dual"):
+        return canvas
+    ring = dual.white_ring(scan)
+    out = dual.bare(canvas, radius=dual.RING_OFF if ring else dual.ICON_OFF)
+    dual.draw_pair(out, card["dual"], ring=ring)
+    return out
 
 
 def compose_card(card_id, card, original=None):
-    """-> (RGBA float32 733x1024, report). card: read_card's dict, edited; original: as printed (default: read)."""
+    """-> (RGBA float32 733x1024, report). card: read_card's dict, edited; original: as printed (default: read). The
+    print is the scan (a 30th Celebration card's without its logo); a card that keeps the logo has it set back on. A
+    Black White Rare is edited in its own palette (bwr.py). An Illustration Rare made ex (irex.py) is set as printed,
+    every other edit made, then given the ex frame."""
+    if bwr.carries(card_id):
+        return bwr.compose_card(card_id, card, original or read_card(card_id))
+    canvas, report = _compose_card(card_id, card, original)
+    if lostzone.keeps(card):            # the Lost Zone ribbons round the window, under what the print sets on its frame
+        canvas = lostzone.on_print(canvas, card_id, [card["type"]])
+    if logo30.keeps(card):
+        canvas = logo30.put_back(canvas, card_id)
+    if irex.makes(card):
+        canvas = irex.make(canvas, card)
+        report = {**report, "edited": list(report.get("edited") or []) + ["make_ex"]}
+    return canvas, report
+
+
+def _compose_card(card_id, card, original=None):
     original = original or read_card(card_id)
     scan, printed_as = print_of(card_id, original, card)
     retyped = ("type",) if printed_as is not original else ()
     original = printed_as
     groups = changed(original, card)
     if not groups:
-        return scan.copy(), {"card": card, "edited": list(retyped), "taken_off": None}
+        return paired(scan.copy(), card, scan), {"card": card, "edited": list(retyped), "taken_off": None}
     plan = inplace.find(scan, original, card) if "moves" in groups else None
     parts = tuple(g for g in groups if g not in ("type", "rule") and not (g == "moves" and plan))   # what is taken off
     if parts:
@@ -823,29 +1168,36 @@ def compose_card(card_id, card, original=None):
         canvas = canvas.copy()
     else:
         canvas, mask = scan.copy(), np.zeros((H, W), bool)
+    # an Illustration Rare's frame carries no type colour: only its icon (a Japanese Art Rare made English too)
+    icon_only = irex.carries(card_id) or japrint.full_art(card_id)
     if "type" in groups:
-        canvas = retype.recolour(canvas, still_printed(original, card, parts), card["type"])
+        canvas = (irex.retyped(canvas, card["type"]) if icon_only else
+                  retype.recolour(canvas, still_printed(original, card, parts), card["type"]))
+    inked = "type" in groups and not icon_only      # its words take the new type's ink
     if "stage" in groups:
         own = lambda: stage.disc_sprite(card_id)
         printed = bool(original["stage"])
         stage.draw(canvas, card, stage_parts(original, card), own if printed else None, printed=printed)
     if "name" in groups:
         logo = card_logo(scan, original) if card["family"] == "ex" else None
-        _name(canvas, card, logo)
+        # in the print's own inks (a Mega ex's yellow name, a full art's outlined HP); a regular card going to or from
+        # Darkness re-inks its words, so its name and HP take the new type's ink
+        flips = inked and retype.white_ink(original["type"]) != retype.white_ink(card["type"])
+        _name(canvas, card, logo, None if flips else name_inks(scan, original))
     if "rule" in groups and card.get("mega_rule"):
         megarule.draw(canvas, card, printed_badge=megarule.prints_badge(original))
     if plan:
         canvas = inplace.apply(canvas, plan, original)
     elif "moves" in groups:
-        fill, edge = ((retype.ink(card["type"]), None) if "type" in groups else
+        fill, edge = ((retype.ink(card["type"]), None) if inked else
                       print_ink(scan, MOVES_ZONE[original["family"]], old_text(scan, original))
                       or (_block_colour(scan, original), None))
         shrink = _moves(canvas, card, fill, edge)
         if shrink is not None and shrink < 1:
             warnings.warn(f"{card_id}: ability/attack text set at {shrink:.0%} to fit")
     if "row" in groups:
-        fill, edge = ((retype.ink(card["type"]), None) if "type" in groups else
+        fill, edge = ((retype.ink(card["type"]), None) if inked else
                       print_ink(scan, ROW_LABELS) or (_row_colour(scan, original, card), None))
         _row(canvas, row_on(original, card), fill, edge)
     canvas[..., 3] = scan[..., 3]
-    return canvas, {"card": card, "edited": list(retyped + groups), "taken_off": mask}
+    return paired(canvas, card, scan), {"card": card, "edited": list(retyped + groups), "taken_off": mask}

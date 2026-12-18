@@ -153,7 +153,11 @@ def convert_card(card_id, card):
     with layers.kind("frame"):
         layers.record(a[..., 0])
     xscale = trainer.name_and_character(canvas, card, compose.WHITE)
-    scale = _text(canvas, card, CONVERT_TEXT_DY)
+    if card.get("gx") and card["attacks"]:          # a Z-Crystal's GX attack, in its banner (zgx.py)
+        from . import zgx
+        scale = zgx.body(canvas, card, "ace", compose.WHITE)
+    else:
+        scale = _text(canvas, card, CONVERT_TEXT_DY)
     compose.footer(canvas, card, True, rarity=card["rarity"], shift=trainer.FOOTER_SHIFT, keyline=False,
                    style=FOOTER_STYLE)
     return canvas, {"card": card, "name_xscale": round(xscale, 3), "body_scale": scale}

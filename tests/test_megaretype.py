@@ -175,9 +175,37 @@ class Frames(unittest.TestCase):
                 self.assertFalse(megaretype.supports("me01-054", card(family="regular", name="Mega Abra")))
         megaretype._frames.clear()
         with mock.patch.object(megaretype.tcg, "card", return_value={"rarity": "Double rare"}), \
-                mock.patch.object(megaretype, "tera", return_value=True), \
+                mock.patch.object(megaretype, "stellar", return_value=False), \
                 mock.patch.object(megaretype.tcg, "TCGLIVE", "extract"):
-            self.assertFalse(megaretype.supports("sv04-058", card(id="sv04-058", name="Mewtwo")))   # a Tera ex
+            self.assertTrue(megaretype.supports("sv04-058", card(id="sv04-058", name="Mewtwo")))    # a Tera ex
+            self.assertEqual(megaretype.frame_of("sv04-058", card(id="sv04-058", name="Mewtwo")), "dr")
+
+    def test_a_stellar_tera_ex_has_its_own_frame(self):
+        with mock.patch.object(megaretype, "stellar", return_value=True) as stellar:
+            self.assertIs(megaretype.family_of(card(id="sv08-057", name="Pikachu")), megaretype.STELLAR)
+            self.assertIs(megaretype.family_of(card()), megaretype.MEGA)              # a Mega ex: never looked at
+            stellar.assert_called_once_with("sv08-057")
+        with mock.patch.object(megaretype, "stellar", return_value=False):
+            self.assertIs(megaretype.family_of(card(id="sv04-058", name="Mewtwo")), megaretype.SV)
+        st = megaretype.STELLAR
+        self.assertIs(st.base, megaretype.SV)
+        self.assertFalse(st.tinted or st.hp_ink)                  # its crystal panel and dark HP: the same on every type
+        self.assertEqual(st.sources, megaretype.SV_SOURCES)
+
+    def test_only_a_tera_ex_is_stellar(self):
+        megaretype.stellar.cache_clear()
+        self.addCleanup(megaretype.stellar.cache_clear)
+        with mock.patch.object(megaretype, "tera", return_value=False), \
+                mock.patch.object(megaretype.tcg, "scan") as scan:
+            self.assertFalse(megaretype.stellar("sv03.5-145"))
+            scan.assert_not_called()
+        rainbow = np.zeros((1024, 733, 4), np.float32)
+        rainbow[..., 0], rainbow[..., 3] = 255, 255                # saturated red down both sides
+        for over, want in ((rainbow, True), (np.full((1024, 733, 4), 200, np.float32), False)):
+            megaretype.stellar.cache_clear()
+            with self.subTest(stellar=want), mock.patch.object(megaretype, "tera", return_value=True), \
+                    mock.patch.object(megaretype.tcg, "scan", return_value=over):
+                self.assertEqual(megaretype.stellar("sv08-057"), want)
 
     def test_sources_are_double_rares_of_their_type(self):
         self.assertEqual(set(megaretype.TYPES) - set(megaretype.SOURCES), {"Fairy"})
@@ -333,6 +361,25 @@ class Composing(unittest.TestCase):
         icon = np.hypot(xx - megaretype.ICON_C[0], yy - megaretype.ICON_C[1]) < megaretype.ICON_DISC[2] + 1
         self.assertTrue(changed[icon].any())
         self.assertFalse(changed[~icon].any())
+
+    def test_a_stellar_tera_ex_keeps_its_crystal_panel_and_its_hp(self):
+        from svrestyle import tcg
+        printed = self.modern.read_card("sv08-057")                          # Pikachu ex, Stellar Tera, Lightning
+        scan = tcg.scan("sv08-057")
+        d = np.abs(self.recolour(scan, printed, "Darkness")[..., :3] - scan[..., :3]).max(-1)
+        self.assertEqual(np.percentile(d[560:860, 60:690], 99), 0)           # the crystal panel, its dark words
+        self.assertLess(np.median(d[30:95, 520:640]), 1)                     # the HP, dark on the pearl strip
+        self.assertGreater(np.median(d[30:60, 150:250]), 150)                 # the bar: yellow to Darkness's
+
+    def test_a_tera_exs_words_over_its_streaks_take_the_new_ink(self):
+        from svrestyle import tcg
+        printed = self.modern.read_card("sv04-137")                          # Skeledirge ex, Tera, Metal
+        scan = tcg.scan("sv04-137")
+        out = self.recolour(scan, printed, "Darkness")
+        words = np.zeros((H, W), bool)
+        words[590:860, 40:690] = True                                        # its Ability's text and attack
+        words &= (scan[..., :3].max(-1) < 70) & ~megaretype.own_mask(scan[..., :3], printed, megaretype.SV)
+        self.assertGreater((out[words][:, :3].mean(-1) > 150).mean(), 0.95)  # white on Darkness, light streaks or not
 
     def test_an_sv_ex_takes_the_type_on_its_band_and_keeps_its_pieces(self):
         from svrestyle import tcg
