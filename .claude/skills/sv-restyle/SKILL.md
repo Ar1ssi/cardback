@@ -95,10 +95,11 @@ the prints and LaMa). Say so when showing one: XY never printed a Stage EX, prom
 the Black Star mark, and no regulation mark is printed. See README "XY Pokémon-EX".
 
 ## 3e. XY (Generation 6) Pokemon-EX -> Scarlet & Violet ex
-`python -m svrestyle card <xy id> [--style panel]` (e.g. `xyp-XY133`, `xy5-54`) takes an XY Pokemon-EX (XY sets,
-Generations, XY Black Star Promos) and sets it as a Scarlet & Violet ex with the same composer as a V (`xyex.py` takes
-the XY frame off the art by matching the type's XY layers, `xyframe.py`). `--style panel` gives the regular ex look (the
-translucent panel); hybrid puts the art behind the text, where most of it is rebuilt by LaMa. Only Water; Mega and
+`python -m svrestyle card <xy id>` (e.g. `xyp-XY133`, `xy5-54`) takes an XY Pokemon-EX (XY sets, Generations, XY
+Black Star Promos) and sets it as a Scarlet & Violet ex with the same composer as a V (`xyex.py` takes the XY frame off
+the art by matching the type's XY layers, `xyframe.py`). It defaults to the panel style (the regular ex look);
+`--style hybrid` puts the art behind the text, where most of it is rebuilt by LaMa. Its panel maps the rebuilt art's
+brightness as it is and its text breaks as a paragraph (a V's ranks and line-by-line breaks look dirty there). Only Water; Mega and
 Primal EX are refused; no holofoil yet. Promos print "XYP EN" and a three-figure number with the Black Star mark,
 their copyright year read off the print. Check the art's edges (the XY window's frame should be gone) and the footer.
 

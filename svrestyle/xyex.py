@@ -7,8 +7,10 @@ Shield V is (`python -m svrestyle card xyp-XY133`).
   the weakness row and the rule box): what on the print matches it is frame, what differs is art popping out over it
   (the Pokemon's legs, its bubbles), which stays. The print's own words, numbers and icons (xyframe.own_print) and the
   rule box go whole. LaMa rebuilds what was taken off; most of it is the lower card, which the SV panel covers again.
-- The XY art window is laid onto the SV one (ART_ZOOM, 7%): the XY window's own frame (its side strips, the bars)
+- The XY art window is laid over the SV one (ART_ZOOM, 8.5%): the XY window's own frame (its side strips, the bars)
   goes under the SV border and bars, and what the XY art shows outside its window with it.
+- The SV panel is mapped from the art's brightness as it is, and the effect text broken as a paragraph
+  (PANEL_CONTRAST, MIN_TRACKING): the way a V is set would blotch the rebuilt lower card and space lines out.
 - The card: TCGdex's record read as compose.read_card reads a V. "EX" becomes "ex", and so does "Pokémon-EX" in effect
   text; the name as the card prints it (PRINTED_NAMES: TCGdex writes Ash-Greninja without its hyphen); no regulation
   mark (XY printed none); a promo's copyright year read off its print (printed_year: the XY promos span 2013-2016). A promo prints its set box and number as Scarlet & Violet promos do ("XYP EN" 133), with the
@@ -24,14 +26,19 @@ from . import cache, compose, inpaint, tcg, xyframe
 from .imaging import dilate, fill_holes, hsv, load_rgba, luminance, save_rgba
 
 W, H = 733, 1024
-CLEAN_VERSION = 3
+CLEAN_VERSION = 4
 FRAME_TOL = 16             # RGB levels (max channel) within which a print's pixel is the frame's (58% of XY133's panel)
 PRINTED_NAMES = {"Ash Greninja": "Ash-Greninja"}
 XY_SETS = re.compile(r"(xy\d+|xyp|g1|dc1)-")
-# The XY art window (x 50-683 inside its frame's side strips, y 110-506) laid onto the SV one (x 28-704 inside the
-# border, y 97-520 between the name bar and the window bar): the art zoomed this much about this point, so the XY
-# window's frame goes under the SV border and bars.
-ART_ZOOM, ZOOM_CENTRE = (704 - 28) / (683 - 50), (W / 2, 300.0)
+# The XY art window (x 53-678 inside its frame's side strips, which end at 52 and start at 679 on XY133; y 110-506)
+# laid over the SV one (x 27-705, a pixel under the border either side; y 94-523, under the name bar to under the
+# window bar): the art zoomed this much about this point, so the XY window's frame goes under the SV border and bars.
+ART_ZOOM, ZOOM_CENTRE = (705 - 27) / (678 - 53), (W / 2, 300.0)
+# The SV panel over art that is mostly LaMa's (what lay under the XY panel): its brightness mapped as it is
+# (compose.panel's contrast), not rank for rank, which stretches the near-flat fill into blotches; and the effect text
+# broken as a paragraph (compose.text_block's min_tracking), not line by line, which spaces lines out by 2-3 px a
+# letter where a long word just misses (XY133: 0.4-1.0 px).
+PANEL_CONTRAST, MIN_TRACKING = 0.8, -0.6
 # XY promos span years TCGdex's one set date does not: the copyright year's last figure ("©2016 Pokémon") is matched
 # against prints of known years (©2014, ©2015, ©2016) and taken when it stands out by YEAR_MARGIN.
 YEAR_FIGURES = {"4": ("xy3-20", "xyp-XY20"), "5": ("xy5-54",), "6": ("xy10-20", "g1-24")}
@@ -167,4 +174,5 @@ def clean_art(card_id):
 def compose_card(card_id, opts, card=None):
     """-> (RGBA HxW, report): the XY Pokemon-EX set as a Scarlet & Violet ex by compose.py."""
     art, _ = clean_art(card_id)
-    return compose.compose(card_id, opts, card=card or read_card(card_id), art=art)
+    return compose.compose(card_id, opts, card=card or read_card(card_id), art=art, panel_contrast=PANEL_CONTRAST,
+                           min_tracking=MIN_TRACKING)

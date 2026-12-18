@@ -7,7 +7,8 @@
       Evolution regular cards; Trainers before Scarlet & Violet (Items, Supporters, Stadiums, Pokemon Tools)
       become Scarlet & Violet Trainers; Energy before Scarlet & Violet (Basic Energy, Special Energy) becomes Mega
       Evolution Energy (--style, --no-attacks and --debug are for Pokemon only; --foil also works on Energy).
-      --style hybrid|panel   ex only. hybrid (default): art runs behind the text; panel: SV translucent panel
+      --style hybrid|panel   ex only. hybrid (default for a V): art runs behind the text; panel (default for an XY
+                             Pokemon-EX, whose lower art is rebuilt): SV translucent panel
       --no-attacks           leave out abilities and attacks (names, text, costs, damage)
       --out DIR              where PNGs go (default ./out); --debug also writes the art-cleaning mask overlay
       --foil                 also write the card's TCG Live holofoil: 1024x1024 front, white plate(s), foil.json
@@ -158,8 +159,10 @@ def cmd_card(a):
         if failed:
             raise SystemExit(1)
         return
-    opts = Options(style=a.style, attacks=not a.no_attacks)
-    suffix = ("hybrid" if a.style == "hybrid" else "panel") + ("" if opts.attacks else "-no-attacks")
+    opts = Options(style=a.style or "hybrid", attacks=not a.no_attacks)
+    suffix = ("hybrid" if opts.style == "hybrid" else "panel") + ("" if opts.attacks else "-no-attacks")
+    xy_opts = Options(style=a.style or "panel", attacks=opts.attacks)   # an XY Pokemon-EX's lower art is LaMa's
+    xy_suffix = xy_opts.style + ("" if opts.attacks else "-no-attacks")
     failed = 0
     for card_id in a.ids:
         try:
@@ -185,12 +188,13 @@ def cmd_card(a):
                 v = xy or is_v(card_id)
                 with layers.recording() as drawn:
                     if xy:
-                        img, report = xyex.compose_card(card_id, opts)
+                        img, report = xyex.compose_card(card_id, xy_opts)
                     else:
                         img, report = compose(card_id, opts) if v else mecompose.compose_card(card_id, opts.attacks)
             c = report["card"]
             slug = file_slug(c["prefix"] + " " + c["name"])
-            stem = f"{card_id}-{slug}-ex-{suffix}" if v else f"{card_id}-{slug}-me" + ("" if opts.attacks else "-no-attacks")
+            stem = (f"{card_id}-{slug}-ex-{xy_suffix if xy else suffix}" if v
+                    else f"{card_id}-{slug}-me" + ("" if opts.attacks else "-no-attacks"))
             path = out / f"{stem}.png"
             save_rgba(img, path)
             if a.foil and xy:
@@ -236,7 +240,8 @@ def main(argv=None):
     pc = sub.add_parser("card", help="render one or more cards")
     pc.add_argument("ids", nargs="+", help="TCGdex card ids, e.g. swsh6-99")
     pc.add_argument("--fonts")
-    pc.add_argument("--style", choices=("hybrid", "panel"), default="hybrid")
+    pc.add_argument("--style", choices=("hybrid", "panel"), default=None,
+                    help="ex only: hybrid (art behind the text; a V's default) or panel (an XY Pokemon-EX's default)")
     pc.add_argument("--no-attacks", action="store_true")
     pc.add_argument("--out", default="out")
     pc.add_argument("--debug", action="store_true", help="also write the art mask overlay and a JSON report")

@@ -107,13 +107,19 @@ def clean_art(card_id):
 
 
 # ---------------------------------------------------------------- layers
-def panel(art, gradient):
+def panel(art, gradient, contrast=None):
     """SV type panel over the lower art: the art's brightness, rank for rank, mapped onto the reference panel's
-    colours (darkest to brightest), so the art shows through in the type's own palette."""
+    colours (darkest to brightest), so the art shows through in the type's own palette.
+    contrast: map the brightness itself instead, its median onto the panel's middle colour and contrast x 255 levels
+    onto the whole range: for art made up under the panel (an XY Pokemon-EX's, rebuilt by LaMa), whose near-flat
+    fill the ranks would stretch into blotches."""
     canvas = art.copy()
     rows, cols = slice(487, 996), slice(28, 704)
     lum = luminance(art[rows, cols])
-    ranks = lum.ravel().argsort().argsort().reshape(lum.shape) / max(1, lum.size - 1)
+    if contrast is None:
+        ranks = lum.ravel().argsort().argsort().reshape(lum.shape) / max(1, lum.size - 1)
+    else:
+        ranks = np.clip(0.5 + (lum - np.median(lum)) * contrast / 255, 0, 1)
     pos = ranks * (len(gradient) - 1)
     lo = np.floor(pos).astype(int)
     hi = np.minimum(lo + 1, len(gradient) - 1)
@@ -471,10 +477,11 @@ def _footer(canvas, card, white_text, rarity, shift, keyline, style):
              style.get("copyright_ink", COPYRIGHT_GREY))
 
 
-def compose(card_id, opts, card=None, art=None):
+def compose(card_id, opts, card=None, art=None, panel_contrast=None, min_tracking=None):
     """-> (RGBA float32 733x1024, report dict). card: read_card's dict, possibly edited (default: read it).
     art: the card's art with its own frame and print taken off (default: the Sword & Shield V's, clean_art; an XY
-    Pokemon-EX passes its own, xyex.clean_art)."""
+    Pokemon-EX passes its own, xyex.clean_art). panel_contrast: see panel (default: rank for rank). min_tracking:
+    break effect text as a paragraph (see text_block; default: line by line)."""
     card = card or read_card(card_id)
     art, clean_report = (art, None) if art is not None else clean_art(card_id)
     printed = (tcg.card(card_id).get("types") or [card["type"]])[0]
@@ -482,7 +489,7 @@ def compose(card_id, opts, card=None, art=None):
         art = swsh.retint(art, printed, card["type"])
     prof = frame.profile(card["type"])
     hybrid = opts.style == "hybrid"
-    canvas = art.copy() if hybrid else panel(art, prof["gradient"])
+    canvas = art.copy() if hybrid else panel(art, prof["gradient"], panel_contrast)
 
     common = frame.common_frame()
     fa = common[..., 3:4] / 255
@@ -506,7 +513,7 @@ def compose(card_id, opts, card=None, art=None):
     white_text = hybrid or prof["light_text"]
     fill = WHITE if white_text else prof["ink"]
     edge = ART_EDGE if hybrid else None
-    shrink = text_block(canvas, card, fill, edge) if opts.attacks else None
+    shrink = text_block(canvas, card, fill, edge, min_tracking=min_tracking) if opts.attacks else None
     weakness_row(canvas, card, fill, edge)
     footer(canvas, card, white_text, rarity=card.get("rarity_mark", "double"))
     return canvas, {"card": card, "name_xscale": round(name_xscale, 3), "body_scale": shrink,

@@ -35,7 +35,7 @@ python -m svrestyle card swsh9-040 swsh1-138 --style panel
 python -m svrestyle card swsh3-88 sm10-19 sma-SV33      # Tyranitar, Kartana, Shiny Vault Kartana -> Mega Evolution
 python -m svrestyle card base1-91 ex3-87 dp1-114 swsh1-156   # Bill, Mr. Briney's Compassion, Speed Stadium, Air Balloon
 python -m svrestyle card svp-054 svp-132 --xy            # Greninja ex (SV promos) -> XY Pokémon-EX
-python -m svrestyle card xyp-XY133 --style panel          # Ash-Greninja-EX (XY promo) -> Scarlet & Violet ex
+python -m svrestyle card xyp-XY133                        # Ash-Greninja-EX (XY promo) -> Scarlet & Violet ex
 python -m unittest discover tests
 ```
 
@@ -411,16 +411,21 @@ in `xyframe.REFS`; another type needs its own prints there). Output names end `-
 ### XY Pokémon-EX -> Scarlet & Violet ex
 
 An XY Pokémon-EX id (`xy*`, `xyp-XY*`, `g1-*`, `dc1-*`; Water so far) given to `card` is set as a Scarlet & Violet ex
-the way a V is (`compose.py`, both styles; `--style panel` gives the regular ex look), from its own art (`xyex.py`):
+the way a V is (`compose.py`; the panel style by default, the regular ex look: `--style hybrid` puts the rebuilt
+lower art behind the text), from its own art (`xyex.py`):
 - **The XY frame off the art**: the type's XY layers (`xyframe.py`: the name bar, and the panel with the window's
   bottom bar, the weakness row and the rule box) are the frame pixel for pixel, so what on the print matches them
   (within 16 levels) is frame and what differs is art popping out over it (the Pokémon's legs, bubbles), which stays.
   The print's own words, numbers and icons (`xyframe.own_print`), the rule box, and the window bar's black, gold and
   silver go too; LaMa rebuilds the rest (mostly the lower card, which the SV panel covers again). `--debug` writes the
   mask.
-- **The art window laid onto the SV one**: the art is zoomed 7% about the window's middle, so the XY window (x 50-683
-  inside its side strips, y 110-506) fills the SV one (x 28-704, under the name bar to the window bar) and the XY
-  window's own frame goes under the SV border and bars.
+- **The art window laid over the SV one**: the art is zoomed 8.5% about the window's middle, so the XY window (x 53-678
+  inside its side strips, y 110-506) fills the SV one (a pixel under the border either side, under the name bar to
+  under the window bar) and the XY window's own frame goes under the SV border and bars.
+- **A clean panel and text**: what lay under the XY panel is LaMa's near-flat fill, so the SV panel maps its brightness
+  as it is (`compose.panel`'s contrast, 0.8) rather than rank for rank, which stretches that fill into blotches; and
+  the effect text is broken as a paragraph (`compose_paragraph`, down to -0.6 px a letter) rather than line by line,
+  which spaced XY133's lines out by 2-3 px a letter (now 0.4-1.0). V conversions are set as before.
 - **The card**: "EX" becomes "ex" (and "Pokémon-EX" in effect text "Pokémon ex"); the name as the card prints it
   (`xyex.PRINTED_NAMES`: Ash-Greninja, which TCGdex writes without its hyphen); no regulation mark (XY printed none).
   A promo prints its set box and a three-figure number as Scarlet & Violet promos do ("XYP EN" 133) with the Black

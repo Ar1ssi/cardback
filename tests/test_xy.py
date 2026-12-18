@@ -219,7 +219,19 @@ class FromXY(unittest.TestCase):
     def test_window_lands_on_the_sv_window(self):
         cx, cy = xyex.ZOOM_CENTRE
         to_sv = lambda x, c: c + (x - c) * xyex.ART_ZOOM
-        self.assertAlmostEqual(to_sv(50, cx), 28, delta=0.5)     # XY window's inner edges onto the SV border's
-        self.assertAlmostEqual(to_sv(683, cx), 704, delta=0.5)
-        self.assertLess(to_sv(110, cy), 100)                      # its top under the SV name bar
-        self.assertGreater(to_sv(506, cy), 487)                   # its bottom under the SV window bar
+        self.assertLess(to_sv(52, cx), 28)                        # XY133's side strips (to 52, from 679) under the
+        self.assertGreater(to_sv(679, cx), 704)                   # SV border (x < 28, x >= 704)
+        self.assertLess(to_sv(110, cy), 100)                      # the window's top under the SV name bar
+        self.assertGreater(to_sv(506, cy), 520)                   # its bottom bar under the SV window bar and panel
+
+    def test_panel_keeps_a_flat_fill_flat(self):
+        from svrestyle import compose
+        gradient = np.linspace((20, 40, 60), (220, 240, 255), 33).astype(np.float32)
+        art = np.full((1024, 733, 4), 255, np.float32)
+        art[..., :3] = 210 + np.random.default_rng(5).normal(0, 3, (1024, 733, 1))    # LaMa's near-flat water
+        rows = (slice(487, 996), slice(28, 704))
+        by_rank = compose.panel(art, gradient)[rows][..., :3]
+        as_is = compose.panel(art, gradient, contrast=xyex.PANEL_CONTRAST)[rows][..., :3]
+        spread = lambda img: float(img.reshape(-1, 3).std(axis=0).mean())   # per channel, over the panel
+        self.assertGreater(spread(by_rank), 50)                   # ranks stretch 3 levels of noise over the panel
+        self.assertLess(spread(as_is), 3)                         # its brightness as it is keeps it smooth
