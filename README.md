@@ -38,6 +38,10 @@ Give it TCGdex card ids; it picks the layout from the card:
   Mega Evolution print no English card prints (regular cards, Art Rares, Double Rare ex and Mega ex) is set in English
   on its own print, its card text as the English card that says the same prints it (else Claude's translation), with
   a holofoil learnt from TCG Live's (see Japanese cards below).
+- **XY Pokemon-EX** (XY, Generations, XY Black Star Promos; Water so far) -> **Scarlet & Violet ex**, as a V is: the XY
+  frame is taken off its art (see XY Pokémon-EX -> Scarlet & Violet ex below).
+- And the other way: **Scarlet & Violet / Mega Evolution Pokemon ex** -> **XY (Generation 6) Pokemon-EX** with `--xy`
+  (see XY Pokémon-EX below; Water so far).
 
 ```sh
 pip install -r requirements.txt            # torch: --index-url https://download.pytorch.org/whl/cpu
@@ -52,6 +56,8 @@ python -m svrestyle card swsh3-88 sm10-19 sma-SV33      # Tyranitar, Kartana, Sh
 python -m svrestyle card base1-91 ex3-87 dp1-114 swsh1-156   # Bill, Mr. Briney's Compassion, Speed Stadium, Air Balloon
 python -m svrestyle card M6-080 --foil                 # Japanese Kyogre (Art Rare) in English, with its holofoil
 python -m svrestyle plates                              # once: learn holofoil plates for Japanese-only art (~45 min)
+python -m svrestyle card svp-054 svp-132 --xy            # Greninja ex (SV promos) -> XY Pokémon-EX
+python -m svrestyle card xyp-XY133                        # Ash-Greninja-EX (XY promo) -> Scarlet & Violet ex
 python -m unittest discover tests
 ```
 
@@ -1209,6 +1215,107 @@ print no type: the kind comes from the rule the text holds, else Item (with a wa
 Gill Sans has no Greek letters: a name like "Miracle Sphere α" renders with a warning and an empty box for the letter;
 edit the text in the editor.
 
+### XY Pokémon-EX (`--xy`)
+
+The other way round: `python -m svrestyle card svp-054 --xy` sets a Scarlet & Violet or Mega Evolution Pokémon ex as an
+XY-era Pokémon-EX (`xycompose.py`, frame assets in `xyframe.py`). Water only so far (the XY Water EX prints are listed
+in `xyframe.REFS`; another type needs its own prints there). Output names end `-xy-ex.png`.
+
+- **The XY EX look**, read off the prints: the illustration over the whole card; over it the name bar, the window's
+  bottom bar (a black tube with a gold line and a silver sleeve) and a panel in the type's colour under the window (x
+  30-702, down to y 995) holding the attacks, the weakness row, the "Pokémon-EX rule" box and the footer; the Pokémon's
+  effects pop out over the panel. Every print of a type shares those pieces pixel for pixel, so they are each pixel's
+  value most of the type's prints agree on (`xyframe.consensus`), each print's own name, HP, attacks, row values and
+  footer masked first, and LaMa rebuilds what every print covers. pokemontcg.io scans come in two colourings 15-20 levels
+  apart (BREAKpoint, Generations and some promos are the other one): the references are all of one, and the name bar's
+  are the six prints whose bar is the same picture (XY20's frosted plate differs). The window bar is set from the
+  colour most prints show on each of its rows.
+- **The art**: the SV frame and print come off (name bar, Stage pieces, the border's silver, window bar, the attacks'
+  dark print and cost icons, weakness row, rule box, footer) and LaMa rebuilds what they covered; the art inside the
+  SV border is then zoomed to the card's width (the XY window lands where the SV one was), so the card's own art runs to
+  its edges. The splash an SV print draws over its translucent panel (light strokes over the panel) is set over the XY
+  panel again, the rule box over it. Busy art under the text (full art, illustration rares: `xycompose.busy`) has its
+  outlined text taken off as well and no pop-out: the panel covers the lower card.
+- **Text**, measured on Greninja-EX (XY20): Gill Sans Bold names (cap 25.5) on XY's tab stops for the widest cost
+  (x 203 up to three Energy, 240 for four, 289 for five), Gill Sans body text (cap 19, 30 px lines) justified by its
+  word spaces, reminder text in Gill Sans Italic (Gill Sans Medium Italic if the fonts folder has no italic), damage
+  right at x 683. "ex" becomes "-EX" (also "Pokémon ex" in effect text) and the rule the XY Pokémon-EX rule. A
+  reference print with the same name lends its own lettering (Greninja: XY20's), else Gill Sans Bold; the EX logo,
+  the cost and weakness-row icons, the Black Star promo mark and the row's labels are XY20's (the Lightning icon
+  BREAKpoint Gyarados-EX's). HP is set in XY's own figures, lifted off four prints (`hp_glyphs`: Glaceon-EX's 170,
+  Kyogre-EX's 180, Wailord-EX's 250, Hawlucha-EX's 130), with Gill Sans Condensed Bold for a figure none prints.
+- **Stage**: no XY Pokémon-EX was a Stage card, so a Stage ex takes the XY Mega EX bar (the portrait ring and gold
+  "Evolves from" strip on the EX bar) with the regular XY Stage pieces: the pre-evolution's portrait and the STAGE
+  lettering of an XY card that evolves from the same Pokémon (Greninja: Frogadier from xy1-41).
+- **Footer**: "©year Pokémon", "Illus. …" in italic and the number; a promo prints its series and number as XY promos
+  do (svp-054 → SV054) beside the Black Star promo mark. No regulation mark (XY prints none).
+- **Not yet**: Abilities (warned and left out), Mega ex (XY's M EX layout), types other than Water, holofoil.
+
+### XY Pokémon-EX -> Scarlet & Violet ex
+
+An XY Pokémon-EX id (`xy*`, `xyp-XY*`, `g1-*`, `dc1-*`; Water so far) given to `card` is set as a Scarlet & Violet ex
+the way a V is (`compose.py`; the panel style by default, the regular ex look: `--style hybrid` puts the rebuilt
+lower art behind the text), from its own art (`xyex.py`):
+- **The XY frame off the art**: the type's XY layers (`xyframe.py`: the name bar, and the panel with the window's
+  bottom bar, the weakness row and the rule box) are the frame pixel for pixel, so what on the print matches them
+  (within 16 levels) is frame and what differs is art popping out over it (the Pokémon's legs, bubbles), which stays.
+  The print's own words, numbers and icons (`xyframe.own_print`), the rule box, and the window bar's black, gold and
+  silver go too; LaMa rebuilds the rest (mostly the lower card, which the SV panel covers again). `--debug` writes the
+  mask.
+- **The art window laid over the SV one**: the art is zoomed 8.5% about the window's middle, so the XY window (x 53-678
+  inside its side strips, y 110-506) fills the SV one (a pixel under the border either side, under the name bar to
+  under the window bar) and the XY window's own frame goes under the SV border and bars.
+- **The art over the border**: what ran over the XY frame runs over the SV one, as svp-054's splash runs over its own
+  (`xyex.popout_layer`). The XY window's side strips go under the SV border, so the Pokémon reaching out over them,
+  and a bubble coming in from the card's edge, are set over the border; a shape on a strip counts when it goes on into
+  the art past the strip's edge, not when it is art seen through the strip. So does a foot over the panel's edge left
+  of its words (XY prints nothing of its own there: XY133's left foot, its toe), which the cleaning also keeps now
+  (`xyex.OWN_MARGIN`: the art there is as dark against the panel as words are). A leg over the XY window bar is followed
+  up across the SV one, which lies higher on the art, and down to its tip, through the leg's own colours (not the sky
+  behind it, the water round it or the water's streaks); GrabCut then redraws its outline there (`xyex.cut_legs`: a
+  cut for each leg in a box round it, its colours learned from its own surroundings, keeping only what joins it), as
+  colour alone takes a leg's pale side for the sky and leaves the bar showing through its highlights; what stood out from the print's frame next to a leg may be leg too (XY133's left foot's pale sole, taken
+  off with the bar's colours), and a clear
+  bubble a leg holds across the bar comes whole (`xyex.held_bubbles`: a Hough circle, clear inside, its rim on a leg;
+  XY133's left foot holds one over its own bar), with the hand round it closed up to the leg (its white cuff).
+  Where a print's shapes beat any rule, its outline is traced by hand (`xyex.HAND`, SV coordinates, laid over what
+  the rules found by `xyex.by_hand`): shapes added, shapes that alone decide within 14 px of them (from the window bar
+  down, inside the border), shapes cleared, and zones where the pop-out takes the print's own colours (a traced shape's
+  even where the print's ink test took it for words). XY133's left foot (its sole, the band under it and its toe, the
+  cup under the bubble down to its rim, the water past them cleared), its other leg (the middle foot and the right
+  leg down to its point) and its hand's connector (the stem, its rounded foot and the arm on to the middle foot,
+  which the SV window bar lying higher than the XY one hid) are traced so: the cleaning had taken the cuff and the
+  rim for the bar's and the print's. It all goes over the border, window bar and panel, under the
+  name bar, rule box and words; nothing lying alone on the panel is taken (the art seen through it, bubbles the text
+  and rule box would cut into scraps). Shapes traced to lie behind the panel (`xyex.behind_by_hand`; XY133's two water
+  drops under its hand, which the cleaning took off with the print) are laid back from the print over the panel at
+  half strength (`xyex.BEHIND_SHOW`: seen through it, muted and tinted with their highlights, as svp-054's panel shows
+  the drops behind it; the panel's own mapping by brightness left only their darkest ink, as grey specks), under the
+  art popping out and the words; the hybrid style shows them whole.
+- **Water round the panel**: Scarlet & Violet Water ex prints splash water over their border round the panel, and the
+  XY print's own lies past the SV card's edge (the zoom), so the border round the panel is dressed with a Water print's
+  (`frame.border_splash`, `refs.SPLASH`: svp-054's). It is lifted off that print against the plain border (its border
+  pixels as they are, by how far they stand from ours; a shade of the print's own border stays out), from the window
+  bar's ends down, its copyright line's letters filled from the water round them; the Pokémon's own pop-out lies over
+  it, the rule box and words over both. In the panel style the print's water shows faintly through the panel too
+  (`xyex.panel_water`; the XY panel came off over LaMa's near-flat fill): the art behind its panel, its frame and print
+  rebuilt by LaMa, under ours as brightness (all the panel maps), its swing boosted 1.8x against the panel's
+  contrast; in full by the panel's edges, where the splash comes in off the border, 45% behind the text, none in the
+  art window.
+- **A clean panel and text**: what lay under the XY panel is LaMa's near-flat fill, so the SV panel maps its brightness
+  as it is (`compose.panel`'s contrast, 0.8) rather than rank for rank, which stretches that fill into blotches; and
+  the effect text is broken as a paragraph (`compose_paragraph`, down to -0.6 px a letter) rather than line by line,
+  which spaced XY133's lines out by 2-3 px a letter (now 0.4-1.0). V conversions are set as before.
+- **The card**: "EX" becomes "ex" (and "Pokémon-EX" in effect text "Pokémon ex"); the name as the card prints it
+  (`xyex.PRINTED_NAMES`: Ash-Greninja, which TCGdex writes without its hyphen); no regulation mark (XY printed none).
+  A promo prints its set box and a three-figure number as Scarlet & Violet promos do ("XYP EN" 133) with the Black
+  Star promo mark (`frame.promo_mark`, cut off svp-054's footer) for its rarity, and its copyright year read off the
+  print (`xyex.printed_year`: the year's last figure matched against prints of 2014-2016; TCGdex dates every XY
+  promo 2013); a set card prints its number over the set's count and two stars.
+- **Not yet**: Primal EX (their bar; a Mega EX takes the Mega ex restyle instead, `xymega.py`), types other than
+  Water, holofoil (`--foil` says so and makes none).
+  Abilities are set as any ex's (the XY print's red badge and name go with its text).
+
 ### Editor (GUI)
 
 ```sh
@@ -1474,7 +1581,8 @@ How it works, module by module:
 - `megaclean.py` - the Mega ex frame (megaex) made clean for a card set on it whole; `exrule.py` - its rule box
   re-lettered as the Pokemon ex rule (see Pokemon-GX above).
 - `frame.py` - builds the SV frame from real scans (`refs.py`): border, window bar, weakness row and rule box
-  (type-independent), and per type the name bar (name/HP removed), energy icon, panel palette and ink colour.
+  (type-independent), and per type the name bar (name/HP removed), energy icon, panel palette and ink colour; a
+  Water print's splash over its border round the panel (`border_splash`).
 - `compose.py` / `typeset.py` - lays out name, HP, abilities, attacks (justified effect text, italic reminder
   text, damage), weakness row and footer, with constants measured on SV scans. Justified lines are spread as the SV /
   ME prints spread them (`typeset.spread`, word positions on 95 full lines of 220 prints): a tight line gives up its
@@ -1515,6 +1623,11 @@ How it works, module by module:
   server, and the page.
 - `mecompose.py` - the Mega Evolution layout: art window, portrait, Pokedex line (PokeAPI), the vertical spacing of
   abilities and attacks fitted on 45 me1 cards, flavour text; text drawing is shared with `compose.py`.
+- `xyex.py` - XY Pokémon-EX -> Scarlet & Violet ex: the XY frame matched off the print and LaMa, the art window laid
+  onto the SV one, the art that ran over the XY frame set over the SV one, the card read for `compose.py`.
+- `xyframe.py` / `xycompose.py` - Scarlet & Violet / Mega Evolution ex -> XY Pokémon-EX (`--xy`): the XY frame read
+  off XY prints (consensus of the type's prints, their own print masked), the SV print taken off the art, the XY layout
+  measured on Greninja-EX XY20 (see XY Pokémon-EX above).
 
 For Claude Code sessions on this repo the `sv-restyle` skill (`.claude/skills/sv-restyle/SKILL.md`) runs this.
 

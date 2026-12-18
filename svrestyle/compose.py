@@ -81,6 +81,7 @@ INLINE_SYMBOL_R = 0.78   # the symbol lies inside this share of the icon radius 
 NAME_ICON_R = refs.ICON_R + 1.0                 # Mega Evolution icon over the SV bar's own, covering its rim
 NAME_ICON_CLEAR = refs.ICON_R + 4.5             # the SV icon's glow reaches this far (Mew ex)
 BAR_ROWS = slice(487, 522)
+RULE_ROWS, RULE_COLS = (905, 996), (245, 726)  # the rule box in the common frame (frame.common_frame keys it there)
 
 
 @dataclass
@@ -212,6 +213,27 @@ def name_parts(card):
         return card["prefix"], card["name"]
     owner = OWNER.match(card["name"])
     return (owner[1], owner[2]) if owner else ("", card["name"])
+
+
+def panel(art, gradient, contrast=None):
+    """SV type panel over the lower art: the art's brightness, rank for rank, mapped onto the reference panel's
+    colours (darkest to brightest), so the art shows through in the type's own palette.
+    contrast: map the brightness itself instead, its median onto the panel's middle colour and contrast x 255 levels
+    onto the whole range: for art made up under the panel (an XY Pokemon-EX's, rebuilt by LaMa), whose near-flat
+    fill the ranks would stretch into blotches."""
+    canvas = art.copy()
+    rows, cols = slice(487, 996), slice(28, 704)
+    lum = luminance(art[rows, cols])
+    if contrast is None:
+        ranks = lum.ravel().argsort().argsort().reshape(lum.shape) / max(1, lum.size - 1)
+    else:
+        ranks = np.clip(0.5 + (lum - np.median(lum)) * contrast / 255, 0, 1)
+    pos = ranks * (len(gradient) - 1)
+    lo = np.floor(pos).astype(int)
+    hi = np.minimum(lo + 1, len(gradient) - 1)
+    t = (pos - lo)[..., None]
+    canvas[rows, cols, :3] = gradient[lo] * (1 - t) + gradient[hi] * t
+    return canvas
 
 
 def name_bar_text(canvas, card, prof, ex=True, name_right_limit=EX_LOGO_RIGHT_LIMIT, logo=None, inks=None):
@@ -679,6 +701,7 @@ MEGA_PRINTING = "b"
 # The footer as the ex cards print it (Absol, Alakazam): the illustrator line, the card number after the set box,
 # the rarity mark after the number ("*": every symbol; a symbol's own entry overrides it). Layouts measured apart
 # pass their own (mecompose.FOOTER).
+PROMO_GAP, PROMO_Y = 7.0, 976.5          # the Black Star promo mark: px after the number, its middle (svp-054)
 FOOTER = {"illus": dict(size=15.5, xscale=0.97, x=46, base=953),
           "number": dict(gap=8.5, size=16.6, xscale=1.11, base=988),
           "rarity": {"*": dict(gap=6, base=980.5, scale=1.0)}}
@@ -761,16 +784,26 @@ def _footer(canvas, card, white_text, rarity, shift, keyline, style):
                                        x=num_x + nx, base=number["base"] + ny, xscale=number["xscale"])]),
              ink, keyline)
     num_right = num_x + ts.text_width(card["number"], ts.HEAVY_ITALIC, number["size"], number["xscale"])
-    ts.stamp(canvas, rarity_mark(rarity, num_right + mark["gap"] + rx, mark["base"] + ry, mark["scale"]),
-             mark.get("ink", ink), keyline)
+    if rarity == "promo":                    # the Black Star promo mark, as svp-054 prints it after its number
+        sprite, _ = frame.promo_mark()
+        put_sprite(canvas, sprite, num_right + PROMO_GAP + rx, PROMO_Y + ry, snap=True)
+    else:
+        ts.stamp(canvas, rarity_mark(rarity, num_right + mark["gap"] + rx, mark["base"] + ry, mark["scale"]),
+                 mark.get("ink", ink), keyline)
     ts.stamp(canvas, ts.coverage([dict(text=f"©{card['year']} Pokémon / Nintendo / Creatures / GAME FREAK",
                                        face=style.get("copyright_face", ts.REGULAR), size=12.6, x=367 + cx,
                                        base=1011 + cy, anchor="c")]),
              style.get("copyright_ink", COPYRIGHT_GREY))
 
 
-def compose(card_id, opts, card=None):
-    """-> (RGBA float32 733x1024, report dict). card: read_card's dict, possibly edited (default: read it)."""
+def compose(card_id, opts, card=None, art=None, panel_contrast=None, min_tracking=None, popout=None):
+    """-> (RGBA float32 733x1024, report dict). card: read_card's dict, possibly edited (default: read it).
+    art: the card's art with its own frame and print taken off (default: the Sword & Shield V's, clean_art; an XY
+    Pokemon-EX passes its own, xyex.clean_art). panel_contrast: see panel (default: frame.sv_panel's fit).
+    min_tracking: break effect text as a paragraph no tighter than this (see text_block; default EX_MIN_TRACK).
+    popout: (RGB, alpha) HxW of art set over the border, window bar and panel (not the rule box, the name bar or any
+    words), as the art of an XY Pokemon-EX ran over its own frame, with the water a print of its type splashes round the panel and what lies behind the panel,
+    at the share it shows through (xyex.compose_card)."""
     card = card or read_card(card_id)
     if opts.style == "border":          # a GX as printed, only its border made Mega Evolution's (gx.reborder)
         if card.get("old_frame") != "gx":
@@ -782,7 +815,7 @@ def compose(card_id, opts, card=None):
         if card.get("old_frame") != "gx":
             raise SystemExit(f"{card_id}: the Mega ex frame style is for a Pokemon-GX; this card is not one")
         return mega_card(card_id, card, opts)
-    art, clean_report = clean_art(card_id)
+    art, clean_report = (art, None) if art is not None else clean_art(card_id)
     printed = (tcg.card(card_id).get("types") or [card["type"]])[0]
     if card["type"] != printed and card.get("old_frame", "v") == "v":
         art = swsh.retint(art, printed, card["type"])   # the V frame's gradient behind the text, in the new colour
@@ -792,7 +825,12 @@ def compose(card_id, opts, card=None):
         art = gx.shifted(art)
     prof = frame.profile(card["type"])
     hybrid = opts.style == "hybrid"
-    canvas = art.copy() if hybrid else frame.sv_panel(art, card["type"])    # the prints' translucent panel
+    if hybrid:
+        canvas = art.copy()
+    elif panel_contrast is None:
+        canvas = frame.sv_panel(art, card["type"])                       # the prints' translucent panel
+    else:                               # art made up under the panel (an XY Pokemon-EX's): brightness mapped
+        canvas = panel(art, prof["gradient"], panel_contrast)
     if card.get("lost_zone"):           # the Lost Zone ribbons beside the art and under it, the frame set over them
         from . import lostzone
         lostzone.lay(canvas, "ex")
@@ -803,6 +841,14 @@ def compose(card_id, opts, card=None):
         fa = fa.copy()
         fa[BAR_ROWS, 28:704] = 0                       # no window bar without a panel to divide from
     canvas[..., :3] = canvas[..., :3] * (1 - fa) + common[..., :3] * fa
+    if popout is not None:                         # over the frame, under the rule box (it keeps its own rows)
+        prgb, pa = popout
+        pa = pa.copy()
+        rule = (slice(RULE_ROWS[0], RULE_ROWS[1]), slice(RULE_COLS[0], RULE_COLS[1]))
+        pa[rule] *= 1 - fa[rule][..., 0]
+        canvas[..., :3] = canvas[..., :3] * (1 - pa[..., None]) + prgb * pa[..., None]
+        with layers.kind("popout"):
+            layers.record(pa)
     bar = frame.name_bar(card["type"])
     ba = bar[..., 3:4] / 255
     canvas[..., :3] = canvas[..., :3] * (1 - ba) + bar[..., :3] * ba
@@ -829,9 +875,10 @@ def compose(card_id, opts, card=None):
     white_text = hybrid or prof["light_text"]
     fill = WHITE if white_text else prof["ink"]
     edge = ART_EDGE if hybrid else None
-    shrink = text_block(canvas, card, fill, edge, min_tracking=EX_MIN_TRACK) if opts.attacks else None
+    shrink = (text_block(canvas, card, fill, edge, min_tracking=EX_MIN_TRACK if min_tracking is None
+                         else min_tracking) if opts.attacks else None)
     weakness_row(canvas, card, fill, edge)
-    footer(canvas, card, white_text)
+    footer(canvas, card, white_text, rarity=card.get("rarity_mark", "double"))
     return canvas, {"card": card, "name_xscale": round(name_xscale, 3), "body_scale": shrink,
                     "art_detection": clean_report}
 

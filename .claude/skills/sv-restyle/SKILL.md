@@ -1,6 +1,6 @@
 ---
 name: sv-restyle
-description: Re-make older Pokemon cards in the current look. A Sword & Shield Pokemon V (any type) becomes a Scarlet & Violet "ex" card (SV frame, Gill Sans lettering, ex logo, rule box, footer; full-art "hybrid" or translucent-panel layout, with or without attack text). An XY Mega Evolution Pokemon-EX ("M Charizard-EX") becomes a Mega Evolution era Mega ex (its 5ban illustration cleaned of the XY frame and set on the Mega ex frame at the MEGA stage, Mega badge, Mega Evolution rule). A regular Sun & Moon or Sword & Shield Pokemon (Basic/Stage 1/Stage 2) becomes a Mega Evolution regular card (its art in the Mega Evolution frame of its type, evolution portrait, Pokedex line, attacks, flavour text). An older Trainer (Item, Supporter, Stadium, Pokemon Tool, Sword & Shield back to Base Set) becomes a Scarlet & Violet Trainer (its art in the Gen 9 frame of its kind, text without the old rule sentences). An older Energy card (Basic Energy of the eight types and Fairy, or Special Energy such as Double Colorless Energy) becomes a Mega Evolution Energy (Basic: the type's Mega Evolution Basic Energy with the card's set code and number; Special: its art in the Mega Evolution Special Energy frame, text reworded, with its holofoil). Fairy cards (Sun & Moon, XY Basic Energy) get a Fairy look made from Psychic's, and in the editor a card can change type (regular Pokemon, restyled ex, Mega Evolution ex, Scarlet & Violet ex; Fairy included) with its costs and weakness following, or take a second type (dual type, set as XY's Steam Siege set Volcanion-EX: both icons in the name bar, the frame split along a slant). Japanese cards (by set and number, e.g. M6-080, or a Limitless scan name) are made English: the English print of the same art when there is one, else the Japanese print with its words set again in English, with a holofoil learnt from TCG Live's. Use when the user names such cards (by name or TCGdex id like swsh6-99, sm10-19) and wants them restyled, made uniform with Scarlet & Violet / Mega Evolution cards, converted to ex, or their text or attacks removed in that style.
+description: Re-make older Pokemon cards in the current look. A Sword & Shield Pokemon V (any type) becomes a Scarlet & Violet "ex" card (SV frame, Gill Sans lettering, ex logo, rule box, footer; full-art "hybrid" or translucent-panel layout, with or without attack text). An XY Mega Evolution Pokemon-EX ("M Charizard-EX") becomes a Mega Evolution era Mega ex (its 5ban illustration cleaned of the XY frame and set on the Mega ex frame at the MEGA stage, Mega badge, Mega Evolution rule). A regular Sun & Moon or Sword & Shield Pokemon (Basic/Stage 1/Stage 2) becomes a Mega Evolution regular card (its art in the Mega Evolution frame of its type, evolution portrait, Pokedex line, attacks, flavour text). An older Trainer (Item, Supporter, Stadium, Pokemon Tool, Sword & Shield back to Base Set) becomes a Scarlet & Violet Trainer (its art in the Gen 9 frame of its kind, text without the old rule sentences). An older Energy card (Basic Energy of the eight types and Fairy, or Special Energy such as Double Colorless Energy) becomes a Mega Evolution Energy (Basic: the type's Mega Evolution Basic Energy with the card's set code and number; Special: its art in the Mega Evolution Special Energy frame, text reworded, with its holofoil). Fairy cards (Sun & Moon, XY Basic Energy) get a Fairy look made from Psychic's, and in the editor a card can change type (regular Pokemon, restyled ex, Mega Evolution ex, Scarlet & Violet ex; Fairy included) with its costs and weakness following, or take a second type (dual type, set as XY's Steam Siege set Volcanion-EX: both icons in the name bar, the frame split along a slant). An XY Pokemon-EX (Generation 6, Water so far) becomes a Scarlet & Violet ex like a V, its XY frame taken off its art; the other way round, `--xy` sets a Scarlet & Violet / Mega Evolution Pokemon ex as an XY (Generation 6) Pokemon-EX. Japanese cards (by set and number, e.g. M6-080, or a Limitless scan name) are made English: the English print of the same art when there is one, else the Japanese print with its words set again in English, with a holofoil learnt from TCG Live's. Use when the user names such cards (by name or TCGdex id like swsh6-99, sm10-19) and wants them restyled, made uniform with Scarlet & Violet / Mega Evolution cards, converted to ex, or their text or attacks removed in that style.
 ---
 
 # SV restyle: older cards -> Scarlet & Violet ex / Mega Evolution regular
@@ -128,6 +128,36 @@ same art; older eras only through the
 "me" / "ex" / Trainer restyles. Holofoil: the plates are learnt from TCG Live's (`python -m svrestyle plates`, ~45 min once;
 without it the foil covers the Pokemon too, with a warning). Look at the converted card before handing it over: no
 Japanese left (furigana included), the art under the old words rebuilt cleanly.
+
+## 3e. XY (Generation 6) Pokemon-EX: `--xy`
+`python -m svrestyle card <id> --xy` takes a Scarlet & Violet / Mega Evolution Pokemon ex (TCGdex `sv*`, `svp-*`,
+`me*`; not a Mega ex) and sets it as an XY-era Pokemon-EX; output names end `-xy-ex.png`. Use it when the user asks for
+a card "in Gen 6 / XY / Pokemon-EX style". Only Water has XY references (`xyframe.REFS`); another type is refused with
+what is missing (adding one means listing that type's regular XY EX prints of one scan colouring there). A Stage ex
+keeps its stage on the XY Mega EX bar (portrait ring, gold "Evolves from" strip) with an XY Stage card's portrait and
+STAGE lettering. Abilities are not set yet (warned). The first run builds the XY assets (about a minute: consensus of
+the prints and LaMa). Say so when showing one: XY never printed a Stage EX, promos get "SV054"-style numbers beside
+the Black Star mark, and no regulation mark is printed. See README "XY Pokémon-EX".
+
+## 3f. XY (Generation 6) Pokemon-EX -> Scarlet & Violet ex
+`python -m svrestyle card <xy id>` (e.g. `xyp-XY133`, `xy5-54`) takes an XY Pokemon-EX (XY sets, Generations, XY
+Black Star Promos) and sets it as a Scarlet & Violet ex with the same composer as a V (`xyex.py` takes the XY frame off
+the art by matching the type's XY layers, `xyframe.py`). It defaults to the panel style (the regular ex look);
+`--style hybrid` puts the art behind the text, where most of it is rebuilt by LaMa. Its panel maps the rebuilt art's
+brightness as it is and its text breaks as a paragraph (a V's ranks and line-by-line breaks look dirty there). What
+ran over the XY frame (the Pokemon reaching out of the window, its legs over the window bar, bubbles at the card's
+edge) is set over the SV border, window bar and panel, under the name bar, rule box and text, as svp-054's splash is
+(`xyex.popout_layer`; where the rules fall short, an outline traced by hand in `xyex.HAND`, as XY133's legs
+are; what is traced to lie behind the panel, as XY133's drops under its hand, shows through it at half strength,
+`xyex.behind_by_hand`), and the border round the panel carries the water a Scarlet & Violet Water print splashes
+over its own (svp-054's, `frame.border_splash`), which shows faintly through the panel too in the panel style
+(`xyex.panel_water`). Only Water; a Mega EX takes the Mega ex restyle instead
+(`xymega.py`) and a Primal EX is refused; no holofoil yet. Promos print "XYP EN" and a three-figure number with the Black Star mark,
+their copyright year read off the print. Check the art's edges (the XY window's frame should be gone), what runs over
+the border and window bar (whole shapes: legs across the bar to their tips with clean outlines, no bar showing
+through them, feet whole with their pale soles, a bubble a leg holds whole; no scraps on the panel), the water round
+the panel (no hard edge where it comes in or round the copyright line; faint behind the text), what is traced behind
+the panel (XY133's drops: seen through it, muted with their highlights, not grey specks) and the footer.
 
 ## 4. Check before handing over
 Holofoil: add `--foil` (needs the TCG Live extract) for `<card>-front.png`, `<card>-wp.png`, `<card>-wp-ph.png` and

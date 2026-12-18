@@ -3,18 +3,21 @@
   python -m svrestyle prepare --fonts DIR            check dependencies and fonts, download and build every asset
   python -m svrestyle gui [--port 8765] --fonts DIR  editor in the browser: edit attacks, abilities, weakness...
   python -m svrestyle card ID [ID ...] --fonts DIR   render cards (TCGdex ids, e.g. swsh6-99)
-      Pokemon V and Pokemon-GX become Scarlet & Violet ex cards; XY Mega Evolution Pokemon-EX ("M Charizard-EX") become
-      Mega Evolution Mega ex cards; regular Sun & Moon / Sword & Shield Pokemon become Mega Evolution regular cards; Trainers before Scarlet & Violet (Items, Supporters, Stadiums, Pokemon Tools)
+      Pokemon V, Pokemon-GX and XY Pokemon-EX become Scarlet & Violet ex cards; XY Mega Evolution Pokemon-EX
+      ("M Charizard-EX") become Mega Evolution Mega ex cards; regular Sun & Moon / Sword & Shield Pokemon become Mega
+      Evolution regular cards; Trainers before Scarlet & Violet (Items, Supporters, Stadiums, Pokemon Tools)
       become Scarlet & Violet Trainers; Energy before Scarlet & Violet (Basic Energy, Special Energy) becomes Mega
       Evolution Energy (--style, --no-attacks and --debug are for Pokemon only; --foil also works on Energy).
-      --style hybrid|panel|border|mega   ex only. hybrid (a V's default): art runs behind the text; panel: SV
-                             translucent panel, as the ex prints have; mega (a GX's default): the Mega ex frame with the
-                             Pokemon ex rule;
+      --style hybrid|panel|border|mega   ex only. hybrid (a V's default): art runs behind the text; panel (an XY
+                             Pokemon-EX's default, whose lower art is rebuilt): SV translucent panel, as the ex prints
+                             have; mega (a GX's default): the Mega ex frame with the Pokemon ex rule;
                              border: a Pokemon-GX kept as printed, only its border made Mega Evolution's;
                              an XY Mega takes hybrid (its default: the art behind the text) or panel (the Mega ex panel)
       --no-attacks           leave out abilities and attacks (names, text, costs, damage)
       --out DIR              where PNGs go (default ./out); --debug also writes the art-cleaning mask overlay
       --foil                 also write the card's TCG Live holofoil: 1024x1024 front, white plate(s), foil.json
+      --xy                   the other way: a Scarlet & Violet / Mega Evolution Pokemon ex becomes an XY
+                             (Generation 6) Pokemon-EX (xycompose.py; Water so far)
   python -m svrestyle engine check|fix ID [ID ...] [--set SET_ID] [--all] [--no-land]
       whether the simulator's rules engine runs the cards' text (check), and a headless Claude Code session that tests
       what it may not run, implements it and lands it on the simulator's main, its progress printed (fix; engine.py).
@@ -32,7 +35,7 @@ import warnings
 from pathlib import Path
 
 from . import (badges, cache, energy, fairy, foil, frame, gx, inpaint, layers, lifted, megaretype, megarule, meframe,
-               oldwindow, refs, swsh, tcg, trainer, trainerframe)
+               oldwindow, refs, swsh, tcg, trainer, trainerframe, xyex, xyframe)
 from . import typeset as ts
 from .imaging import save_rgba
 
@@ -80,6 +83,8 @@ def cmd_prepare(a):
         badges.look(badge, trainer.ERA_ART[era])
     print("Trainer frames built for:", ", ".join(trainerframe.KINDS), "; older layouts:", ", ".join(oldwindow.LAYOUTS),
           "; badges:", ", ".join(badges.POOL))
+    xyframe.build_all()
+    print("XY Pokemon-EX frames (--xy) built for:", ", ".join(xyframe.REFS))
     kinds = [k for k in lifted.SOURCES if lifted.load(k) is not None]
     print("print glyphs lifted for:", ", ".join(kinds) or "none (set in Gill Sans)")
     from . import plates
@@ -204,12 +209,36 @@ def render_trainer(card_id, out, want_foil=False):
     return path, foil_path
 
 
+def render_xy(card_id, out):
+    """Scarlet & Violet / Mega Evolution ex -> XY Pokemon-EX. -> PNG path."""
+    from . import xycompose
+    img, report = xycompose.compose(card_id)
+    path = out / f"{card_id}-{file_slug(report['card']['name'])}-xy-ex.png"
+    save_rgba(img, path)
+    return path
+
+
 def cmd_card(a):
     from . import mecompose
     from .compose import Options, compose
     fonts_dir(a.fonts)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    if a.xy:
+        failed = 0
+        for card_id in a.ids:
+            try:
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    path = render_xy(card_id, out)
+                notes = [str(w.message) for w in caught if "torch.jit" not in str(w.message)]
+                print(f"{card_id}: {path}" + "".join(f"\n  warning: {n}" for n in notes))
+            except (SystemExit, ValueError, cache.DownloadError) as e:
+                failed += 1
+                print(f"{card_id}: FAILED: {e}", file=sys.stderr)
+        if failed:
+            raise SystemExit(1)
+        return
     failed = 0
     for card_id in a.ids:
         try:
@@ -265,23 +294,35 @@ def cmd_card(a):
                 continue
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
-                v = is_v(card_id)
-                style = a.style or default_style(card_id)
+                xy = xyex.is_xy_ex(card_id)            # an XY Pokemon-EX: set as ex like a V, from its own art
+                v = xy or is_v(card_id)
+                style = a.style or ("panel" if xy else default_style(card_id))   # an XY EX's lower art is LaMa's
+                if xy and style not in ("hybrid", "panel"):
+                    raise SystemExit(f"an XY Pokemon-EX takes --style hybrid or panel, not {style}")
                 opts = Options(style=style, attacks=not a.no_attacks)
                 suffix = style + ("" if opts.attacks else "-no-attacks")
                 with layers.recording() as drawn:
-                    img, report = compose(card_id, opts) if v else mecompose.compose_card(card_id, opts.attacks)
+                    if xy:
+                        img, report = xyex.compose_card(card_id, opts)
+                    else:
+                        img, report = compose(card_id, opts) if v else mecompose.compose_card(card_id, opts.attacks)
             c = report["card"]
             slug = file_slug(c["prefix"] + " " + c["name"])
             stem = f"{card_id}-{slug}-ex-{suffix}" if v else f"{card_id}-{slug}-me" + ("" if opts.attacks else "-no-attacks")
             path = out / f"{stem}.png"
             save_rgba(img, path)
-            if a.foil and v and style in ("border", "mega"):
+            if a.foil and xy:
+                print(f"{card_id}: no holofoil for an XY Pokemon-EX yet (not made)")
+            elif a.foil and v and style in ("border", "mega"):
                 print(f"{card_id}: no holofoil for the {style} style (its plates are not made yet)")
             elif a.foil:
                 built = foil.build(card_id, "ex" if v else "me", img, drawn, c)
                 print(f"{card_id}: foil {foil.save(built, out, stem, card_id)}")
-            if a.debug and v:
+            if a.debug and xy:
+                scan = tcg.scan(card_id)
+                _, mask = xyex.clean_art(card_id)
+                save_rgba(swsh.overlay(scan, mask), out / f"{stem}-mask.png")
+            elif a.debug and v:
                 scan = tcg.scan(card_id)
                 record = tcg.card(card_id)
                 mask, det = gx.text_mask(scan, record) if gx.is_gx(record) else swsh.text_mask(scan)
@@ -431,12 +472,14 @@ def main(argv=None):
                                            "e.g. M6-080 (made English)")
     pc.add_argument("--fonts")
     pc.add_argument("--style", choices=("hybrid", "panel", "border", "mega"), default=None,
-                    help="ex only; default: mega for a Pokemon-GX, hybrid for a V")
+                    help="ex only; default: mega for a Pokemon-GX, panel for an XY Pokemon-EX, hybrid for a V")
     pc.add_argument("--no-attacks", action="store_true")
     pc.add_argument("--out", default="out")
     pc.add_argument("--debug", action="store_true", help="also write the art mask overlay and a JSON report")
     pc.add_argument("--foil", action="store_true", help="also write TCG Live holofoil textures (needs --tcglive): "
                                                          "1024x1024 front, white plates, <card>-foil.json")
+    pc.add_argument("--xy", action="store_true", help="Scarlet & Violet / Mega Evolution Pokemon ex -> XY (Generation 6) "
+                                                       "Pokemon-EX (Water so far)")
     pc.set_defaults(func=cmd_card)
     pl = sub.add_parser("plates", help="learn holofoil plates from the TCG Live extract's own (for Japanese "
                                        "cards no English card prints: plates.py; about 45 minutes)")
