@@ -425,11 +425,13 @@ lower art behind the text), from its own art (`xyex.py`):
 - **The art over the border**: what ran over the XY frame runs over the SV one, as svp-054's splash runs over its own
   (`xyex.popout_layer`). The XY window's side strips go under the SV border, so the Pokémon reaching out over them,
   and a bubble coming in from the card's edge, are set over the border; a shape on a strip counts when it goes on into
-  the art past the strip's edge, not when it is art seen through the strip. A leg over the XY window bar is followed
+  the art past the strip's edge, not when it is art seen through the strip. So does a foot over the panel's edge left
+  of its words (XY prints nothing of its own there: XY133's left foot, its toe), which the cleaning also keeps now
+  (`xyex.OWN_MARGIN`: the art there is as dark against the panel as words are). A leg over the XY window bar is followed
   up across the SV one, which lies higher on the art, and down to its tip, through the leg's own colours (not the sky
-  behind it, the water round it or the water's streaks); GrabCut then redraws its outline there, across the card's
-  width (`xyex.cut_legs`), as colour alone takes a leg's pale side for the sky and leaves the bar showing through its
-  highlights; what stood out from the print's frame next to a leg may be leg too (XY133's left foot's pale sole, taken
+  behind it, the water round it or the water's streaks); GrabCut then redraws its outline there (`xyex.cut_legs`: a
+  cut for each leg in a box round it, its colours learned from its own surroundings, keeping only what joins it), as
+  colour alone takes a leg's pale side for the sky and leaves the bar showing through its highlights; what stood out from the print's frame next to a leg may be leg too (XY133's left foot's pale sole, taken
   off with the bar's colours), and a clear
   bubble a leg holds across the bar comes whole (`xyex.held_bubbles`: a Hough circle, clear inside, its rim on a leg;
   XY133's left foot holds one over its own bar). It all goes over the border, window bar and panel, under the

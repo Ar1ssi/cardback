@@ -254,6 +254,15 @@ class PopOut(unittest.TestCase):
         rgb[300:320, 690:715] = (120, 190, 230)
         self.assertEqual(xyex._comes_out(bubble, rgb), "strip")
 
+    def test_a_foot_over_the_panels_edge_left_of_its_words(self):
+        rgb = np.full((self.H, self.W, 3), 200, np.float32)
+        foot = np.zeros((self.H, self.W), bool)
+        foot[560:600, 30:50] = True                             # over the panel's edge, under the bar, left of the words
+        rgb[560:600, 30:50] = (40, 110, 200)
+        self.assertIsNone(xyex._comes_out(foot, rgb))           # the card's edge past it is not like it
+        rgb[560:600, 18:30] = (45, 115, 205)                    # it goes on past the panel's edge (off the SV card)
+        self.assertEqual(xyex._comes_out(foot, rgb), "strip")
+
     def test_a_leg_comes_down_out_of_the_window_and_nothing_lies_alone_on_the_panel(self):
         rgb = np.full((self.H, self.W, 3), 200, np.float32)
         leg, alone = np.zeros((2, self.H, self.W), bool)
@@ -291,7 +300,8 @@ class PopOut(unittest.TestCase):
         self.assertGreater(on[100:530, :frame.INNER_X0].sum(), 600)          # its blade, a bubble, a fin: left border
         self.assertGreater(on[100:560, frame.INNER_X1:].sum(), 1500)         # its arm: the right border
         self.assertGreater(on[frame.BAR_Y0:frame.BAR_Y1, frame.INNER_X0:frame.INNER_X1].sum(), 2500)  # legs, the bar
-        self.assertEqual(int(on[620:].sum()), 0)                             # no scraps on the panel or the rule box
+        self.assertEqual(int(on[620:, 40:].sum()), 0)                        # no scraps on the panel or the rule box,
+        self.assertEqual(int(on[660:].sum()), 0)                             # its left foot's toe the lowest
 
 
 class WaterRoundThePanel(unittest.TestCase):
@@ -417,14 +427,36 @@ class LegsAcrossTheBar(unittest.TestCase):
 
     def test_where_the_print_stood_out_the_cut_may_take_a_pale_part(self):
         art = self.art()
-        art[530:570, 240:300, :3] = (231, 231, 183)             # a pale sole at the leg's side
+        art[530:570, 260:300, :3] = (231, 231, 183)             # a pale sole at the leg's side
         alpha = np.zeros((self.H, self.W), np.float32)
         alpha[440:575, 300:340] = 1
         maybe = np.zeros((self.H, self.W), bool)
-        maybe[530:570, 240:270] = True                          # half of it stood out from the print's frame
-        self.assertGreater(xyex.cut_legs(alpha, art, maybe)[535:565, 245:295].min(), 0.9)    # all of it comes
-        self.assertLess(xyex.cut_legs(alpha, art)[535:565, 245:295].max(), 0.1)              # not by colour alone
-        self.assertLess(xyex.cut_legs(alpha, art, maybe)[535:565, 160:225].max(), 0.05)      # nor the water by it
+        maybe[530:570, 280:300] = True                          # half of it stood out from the print's frame
+        self.assertGreater(xyex.cut_legs(alpha, art, maybe)[535:565, 264:296].min(), 0.9)    # all of it comes
+        self.assertLess(xyex.cut_legs(alpha, art)[535:565, 264:296].max(), 0.1)              # not by colour alone
+        self.assertLess(xyex.cut_legs(alpha, art, maybe)[535:565, 180:245].max(), 0.05)      # nor the water by it
+
+    def test_each_leg_is_cut_on_its_own(self):
+        art = self.art()
+        art[440:575, 560:600, :3] = self.BLUE                   # a second leg across the card ...
+        art[530:570, 260:300, :3] = (231, 231, 183)             # ... while the first has a pale sole
+        alpha = np.zeros((self.H, self.W), np.float32)
+        alpha[440:575, 300:340] = alpha[440:550, 560:600] = 1
+        maybe = np.zeros((self.H, self.W), bool)
+        maybe[530:570, 280:300] = True
+        both = xyex.cut_legs(alpha, art, maybe)
+        alone = alpha.copy()
+        alone[:, :450] = 0
+        np.testing.assert_array_equal(both[:, 450:], xyex.cut_legs(alone, art)[:, 450:])   # the sole changes nothing there
+
+    def test_a_cut_keeps_only_what_joins_the_leg(self):
+        art = self.art()
+        art[545:560, 355:365, :3] = self.BLUE                   # a dark streak 15 px off the leg, as blue as it
+        alpha = np.zeros((self.H, self.W), np.float32)
+        alpha[440:575, 300:340] = 1
+        out = xyex.cut_legs(alpha, art)
+        self.assertGreater(out[460:570, 305:335].min(), 0.9)
+        self.assertLess(out[545:560, 355:365].max(), 0.05)
 
     def test_a_clear_bubble_a_leg_holds_comes_whole(self):
         from svrestyle import frame
@@ -451,7 +483,15 @@ class LegsAcrossTheBar(unittest.TestCase):
         art, _ = xyex.clean_art("xyp-XY133")
         _, alpha = xyex.popout_layer("xyp-XY133", art)
         for y, x in ((492, 520), (500, 318), (505, 141),      # the middle foot's top across the bar, the left
-                     (540, 15), (540, 45)):                     # foot's tip, the bubble it holds; the left foot's
-            self.assertGreater(alpha[y, x], 0.9, (y, x))        # sole, over the border and the panel
-        for y, x in ((500, 470), (500, 610), (540, 470)):      # the sky and water round them
+                     (540, 15), (540, 45), (615, 15), (625, 10)):   # foot's tip, the bubble it holds; the left
+            self.assertGreater(alpha[y, x], 0.9, (y, x))        # foot's sole and its toe, over the border and panel
+        for y, x in ((500, 470), (500, 610), (540, 470), (650, 10), (640, 60)):    # the sky and water round them
             self.assertLess(alpha[y, x], 0.1, (y, x))
+
+    @unittest.skipUnless(os.environ.get("SVRESTYLE_CACHE"), "needs the scans' cache (SVRESTYLE_CACHE)")
+    def test_ash_greninja_ex_toe_is_not_taken_for_print(self):
+        scan = tcg.scan("xyp-XY133")
+        for y, x in ((555, 30), (587, 52), (603, 55)):          # its toe, dark against the panel as words are
+            self.assertTrue(xyframe.own_print(scan)[y, x], (y, x))
+            self.assertFalse(xyex._own_print(scan)[y, x], (y, x))
+        self.assertTrue(xyex._own_print(scan)[985, 45])        # the copyright line under it is still the print's

@@ -10,7 +10,7 @@ Shield V is (`python -m svrestyle card xyp-XY133`).
 - The XY art window is laid over the SV one (ART_ZOOM, 8.5%): the XY window's own frame (its side strips, the bars)
   goes under the SV border and bars, and what the XY art shows outside its window with it.
 - What runs over the XY frame runs over the SV one (popout_layer): the Pokemon reaching out over the window's side
-  strips and bar, bubbles in from the card's edge, set over the SV border, window bar and panel as svp-054's splash
+  strips and bar and over the panel's edge left of its words, bubbles in from the card's edge, set over the SV border, window bar and panel as svp-054's splash
   is, under the name bar, rule box and words. Nothing that lies alone on the panel (the art seen through it). The
   border round the panel carries the water a Scarlet & Violet Water print splashes over its own (frame.border_splash):
   the XY print's own lies past the SV card's edge. In the panel style, that print's water shows faintly through the
@@ -32,7 +32,7 @@ from . import cache, compose, inpaint, tcg, xyframe
 from .imaging import dilate, drop_small, fill_holes, hsv, load_rgba, luminance, save_rgba
 
 W, H = 733, 1024
-CLEAN_VERSION = 4
+CLEAN_VERSION = 5
 FRAME_TOL = 16             # RGB levels (max channel) within which a print's pixel is the frame's (58% of XY133's panel)
 PRINTED_NAMES = {"Ash Greninja": "Ash-Greninja"}
 XY_SETS = re.compile(r"(xy\d+|xyp|g1|dc1)-")
@@ -138,12 +138,25 @@ def printed_year(scan, fallback):
     return f"201{scores[0][1]}" if scores[0][0] - scores[1][0] >= YEAR_MARGIN else fallback
 
 
+OWN_MARGIN = 56            # px: left of this the XY text zone's rows print nothing of their own (cost icons from 57,
+                           # words from 62): what own_print finds there is the Pokemon's (XY133's toe, Kyogre's fin)
+
+
+def _own_print(scan):
+    """xyframe.own_print, less what it finds left of OWN_MARGIN in the text zone's rows: the art crossing the panel's
+    edge there is dark against the panel as words are, and the cleaning took it."""
+    out = xyframe.own_print(scan)
+    _, y0, _, y1 = xyframe.TEXT_ZONE
+    out[y0:y1, :OWN_MARGIN] = False
+    return out
+
+
 def xy_print(scan, type_name):
     """bool HxW: the XY frame and print on an XY EX scan: its name bar's and panel's pixels (as the type's clean
     layers show them, within FRAME_TOL), the rule box, and the print's own words, numbers and icons. Art popping out
     over the frame differs from it and is left."""
     rgb = scan[..., :3]
-    out = xyframe.own_print(scan)
+    out = _own_print(scan)
     for layer in (xyframe.bar(type_name, False), xyframe.panel(type_name)):
         on = layer[..., 3] > 127
         out |= on & (np.abs(rgb - layer[..., :3]).max(-1) <= FRAME_TOL)
@@ -166,6 +179,9 @@ def xy_print(scan, type_name):
 POPOUT_DIFF = 45           # RGB levels a pixel stands out from the frame under it to be art over the frame
 POPOUT_MIN = 150           # px: smaller shapes are the frame's grain or the art's faint speed lines, not objects
 STRIPS, STRIP_ROWS = ((28, 53), (679, 706)), (100, 506)   # the XY window's side strips: columns, rows
+EDGE_BANDS = (((28, 53), STRIP_ROWS), ((679, 706), STRIP_ROWS),   # where art reaches in over the frame's edge and
+              ((30, OWN_MARGIN), (506, 864)))                   # goes on past it: the strips, and the panel's edge
+                                                                # left of its words (XY133's foot, its toe)
 GROW_STEPS, GROW_TOL = 60, 30   # a leg popping out under the XY bar is followed through the art, a pixel a step, ...
 GROW_DOWN = 80                  # ... across the SV window bar and down to this many px under it, into colours ...
 LEG_SAT, LEG_VAL = 0.5, 0.8     # ... like a leg's under the bar: saturated, not light (the water round it is lighter)
@@ -176,6 +192,7 @@ CUT_RISE, CUT_FAR = 60, 30      # px: a leg may run on up into the window this f
                                 # leg (the sky, the water)
 CUT_NEAR = 20                   # px: where the print stood out from its frame this near a leg, it may be leg too (a
                                 # pale sole the bar's colours were taken off with)
+CUT_PAD = 30                    # px round a leg's reach its cut's box takes in, to learn what is not leg there
 CUT_ITERATIONS, CUT_SEED = 8, 7
 BUBBLE_R = (25, 70)             # px: the radius of a clear bubble a leg holds across the bar (XY133's: 42-48)
 BUBBLE_CLEAR = (0.15, 0.8)      # a bubble's middle: saturation under, value over (clear water; XY133's 0.07, 0.92)
@@ -210,7 +227,7 @@ def _over_frame(scan, type_name):
     for x0, x1 in STRIPS:
         strip = rgb[y0:y1, x0:x1]
         diff[y0:y1, x0:x1] = np.abs(strip - np.median(strip, axis=0)).max(-1)
-    return (diff > POPOUT_DIFF) & ~xyframe.own_print(scan) & ~(xyframe.poly_alpha(xyframe.RULE_BOX) > 0.5)
+    return (diff > POPOUT_DIFF) & ~_own_print(scan) & ~(xyframe.poly_alpha(xyframe.RULE_BOX) > 0.5)
 
 
 def popout(scan, type_name):
@@ -270,14 +287,14 @@ def _goes_on(shape, rgb, edge, outward):
 
 
 def _comes_out(shape, rgb):
-    """-> "strip", "bar" or None: a shape over the XY frame (on the print) is art coming out over it. On a side strip it
-    goes on past one of the strip's edges (_goes_on: the Pokemon reaching out of the window, a bubble in from the
-    card's edge), where art seen through the strip, or caught between its edges, does not; on the window bar it comes
-    down out of the window (a leg)."""
-    y0, y1 = STRIP_ROWS
-    on = np.zeros_like(shape)
-    on[y0:y1] = shape[y0:y1]
-    for x0, x1 in STRIPS:
+    """-> "strip", "bar" or None: a shape over the XY frame (on the print) is art coming out over it. Over a band at
+    the frame's edge (EDGE_BANDS: a side strip, the panel's edge left of its words) it goes on past one of the band's
+    edges (_goes_on: the Pokemon reaching out of the window, a foot or a bubble in from the card's edge), where art
+    seen through the strip, or caught between its edges, does not; on the window bar it comes down out of the window
+    (a leg)."""
+    for (x0, x1), (y0, y1) in EDGE_BANDS:
+        on = np.zeros_like(shape)
+        on[y0:y1] = shape[y0:y1]
         if not on[:, x0:x1].any():
             continue
         edges = ((x1, 1), (x0 - 1, -1)) if x0 < W / 2 else ((x0 - 1, -1), (x1, 1))    # the window's side first
@@ -334,35 +351,52 @@ def grow_legs(alpha, art, band, cols):
 
 
 def cut_legs(alpha, art, maybe=None):
-    """alpha with the legs' outlines across the SV window bar and down to their tips redrawn by GrabCut on the art
-    (CUT_ROWS round the bar, the card's width: a foot runs over the border too): from what grow_legs found (the leg for
-    sure where it is solid, maybe where it is not), and maybe (bool HxW: more that may be leg), up into the window
+    """alpha with the legs' outlines across the SV window bar and down to their tips redrawn by GrabCut on the art, a
+    cut for each leg in a box round it (CUT_FAR and CUT_PAD past it; from CUT_ROWS[0] above the bar, the leg's own
+    reach down and across, a foot running over the border too): its colours learned from its own surroundings, so a
+    pale foot by the card's edge does not change how a leg across the card is cut. From what grow_legs found (the leg
+    for sure where it is solid, maybe where it is not), and maybe (bool HxW: more that may be leg), up into the window
     (CUT_RISE), and not the art farther off (CUT_FAR). Colour alone takes a leg's pale side for the sky or the water
     round it and leaves the bar showing through its highlights; the cut follows its outline."""
     from . import frame
-    y0, y1 = frame.BAR_Y0 - CUT_ROWS[0], frame.BAR_Y1 + CUT_ROWS[1]
-    x0, x1 = 0, W
-    a = alpha[y0:y1, x0:x1]
-    seed = (a > 0.3).astype(np.uint8)
-    if not seed.any():
+    top = frame.BAR_Y0 - CUT_ROWS[0]
+    seeds = alpha > 0.3
+    seeds[:top] = False
+    seeds[frame.BAR_Y1 + CUT_ROWS[1]:] = False                   # a leg is looked for from the bar down to here
+    if not seeds.any():
         return alpha
 
     def disc(r):
         return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
-    rise = cv2.dilate(seed, np.ones((CUT_RISE, 1), np.uint8), anchor=(0, CUT_RISE - 1)) > 0
-    mask = np.full(a.shape, cv2.GC_PR_BGD, np.uint8)
-    mask[~(cv2.dilate(seed, disc(CUT_FAR)) > 0) & ~rise] = cv2.GC_BGD
-    mask[seed > 0] = cv2.GC_PR_FGD
-    if maybe is not None:
-        mask[maybe[y0:y1, x0:x1]] = cv2.GC_PR_FGD
-    mask[cv2.erode((a > 0.9).astype(np.uint8), disc(3)) > 0] = cv2.GC_FGD
-    img = cv2.cvtColor(np.clip(art[y0:y1, x0:x1, :3], 0, 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
-    cv2.setRNGSeed(CUT_SEED)                                     # its colour models start from k-means: the same cut
-    cv2.grabCut(img, mask, None, np.zeros((1, 65)), np.zeros((1, 65)), CUT_ITERATIONS, cv2.GC_INIT_WITH_MASK)
-    legs = cv2.GaussianBlur(((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD)).astype(np.float32), (0, 0), 0.8)
+    reach = cv2.dilate(seeds.astype(np.uint8), disc(CUT_FAR)) > 0
+    n, groups = cv2.connectedComponents(reach.astype(np.uint8))
     out = alpha.copy()
-    rows = slice(frame.BAR_Y0 - 6 - y0, None)                     # above: the window, where the art shows anyway
-    out[y0:y1, x0:x1][rows] = legs[rows]
+    img = cv2.cvtColor(np.clip(art[..., :3], 0, 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
+    for g in range(1, n):
+        mine = groups == g
+        ys, xs = np.nonzero(mine)
+        y0, y1 = max(top, ys.min() - CUT_PAD), min(H, ys.max() + 1 + CUT_PAD)
+        x0, x1 = max(0, xs.min() - CUT_PAD), min(W, xs.max() + 1 + CUT_PAD)
+        a = alpha[y0:y1, x0:x1] * mine[y0:y1, x0:x1]
+        seed = (a > 0.3).astype(np.uint8)
+        rise = cv2.dilate(seed, np.ones((CUT_RISE, 1), np.uint8), anchor=(0, CUT_RISE - 1)) > 0
+        hint = maybe[y0:y1, x0:x1] & mine[y0:y1, x0:x1] if maybe is not None else np.zeros(seed.shape, bool)
+        mask = np.full(seed.shape, cv2.GC_PR_BGD, np.uint8)
+        mask[~(cv2.dilate((seed > 0) | hint, disc(CUT_FAR)) > 0) & ~rise] = cv2.GC_BGD
+        mask[(seed > 0) | hint] = cv2.GC_PR_FGD
+        mask[cv2.erode((a > 0.9).astype(np.uint8), disc(3)) > 0] = cv2.GC_FGD
+        cv2.setRNGSeed(CUT_SEED)                                 # its colour models start from k-means: the same cut
+        cv2.grabCut(np.ascontiguousarray(img[y0:y1, x0:x1]), mask, None, np.zeros((1, 65)), np.zeros((1, 65)),
+                    CUT_ITERATIONS, cv2.GC_INIT_WITH_MASK)
+        cut = ((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD)).astype(np.uint8)
+        k, parts = cv2.connectedComponents(cut)
+        held = np.zeros(k, bool)
+        held[np.unique(parts[seed > 0])] = True                    # what joins the leg, not a streak off by itself
+        held[0] = False
+        legs = cv2.GaussianBlur(held[parts].astype(np.float32), (0, 0), 0.8)
+        own = cv2.dilate(mine[y0:y1, x0:x1].astype(np.uint8), disc(CUT_PAD // 2)) > 0
+        own[:max(0, frame.BAR_Y0 - 6 - y0)] = False              # above: the window, where the art shows anyway
+        out[y0:y1, x0:x1][own] = legs[own]
     return out
 
 
