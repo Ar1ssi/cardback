@@ -11,7 +11,9 @@ Shield V is (`python -m svrestyle card xyp-XY133`).
   goes under the SV border and bars, and what the XY art shows outside its window with it.
 - What runs over the XY frame runs over the SV one (popout_layer): the Pokemon reaching out over the window's side
   strips and bar, bubbles in from the card's edge, set over the SV border, window bar and panel as svp-054's splash
-  is, under the name bar, rule box and words. Nothing that lies alone on the panel (the art seen through it).
+  is, under the name bar, rule box and words. Nothing that lies alone on the panel (the art seen through it). The
+  border round the panel carries the water a Scarlet & Violet Water print splashes over its own (frame.border_splash):
+  the XY print's own lies past the SV card's edge.
 - The SV panel is mapped from the art's brightness as it is, and the effect text broken as a paragraph
   (PANEL_CONTRAST, MIN_TRACKING): the way a V is set would blotch the rebuilt lower card and space lines out.
 - The card: TCGdex's record read as compose.read_card reads a V. "EX" becomes "ex", and so does "Pokémon-EX" in effect
@@ -345,8 +347,24 @@ def clean_art(card_id):
     return art, mask
 
 
+def layered(lower, upper):
+    """(RGB, alpha) of one layer laid over another, each (RGB, alpha) HxW."""
+    (rgb0, a0), (rgb1, a1) = lower, upper
+    alpha = a1 + a0 * (1 - a1)
+    rgb = (rgb1 * a1[..., None] + rgb0 * (a0 * (1 - a1))[..., None]) / np.maximum(alpha, 1e-6)[..., None]
+    return rgb, alpha
+
+
 def compose_card(card_id, opts, card=None):
-    """-> (RGBA HxW, report): the XY Pokemon-EX set as a Scarlet & Violet ex by compose.py."""
+    """-> (RGBA HxW, report): the XY Pokemon-EX set as a Scarlet & Violet ex by compose.py: its art popping out over
+    the SV frame (popout_layer), over the water a Scarlet & Violet print of its type splashes over the border round
+    the panel (frame.border_splash: the XY print's own lies past the SV card's edge, ART_ZOOM)."""
+    from . import frame
+    card = card or read_card(card_id)
     art, _ = clean_art(card_id)
-    return compose.compose(card_id, opts, card=card or read_card(card_id), art=art, panel_contrast=PANEL_CONTRAST,
-                           min_tracking=MIN_TRACKING, popout=popout_layer(card_id, art))
+    over = popout_layer(card_id, art)
+    splash = frame.border_splash(card["type"])
+    if splash is not None:
+        over = layered(splash, over)
+    return compose.compose(card_id, opts, card=card, art=art, panel_contrast=PANEL_CONTRAST,
+                           min_tracking=MIN_TRACKING, popout=over)

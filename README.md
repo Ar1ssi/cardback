@@ -430,6 +430,12 @@ lower art behind the text), from its own art (`xyex.py`):
   behind it, the water round it or the water's streaks). It all goes over the border, window bar and panel, under the
   name bar, rule box and words; nothing lying alone on the panel is taken (the art seen through it, bubbles the text
   and rule box would cut into scraps).
+- **Water round the panel**: Scarlet & Violet Water ex prints splash water over their border round the panel, and the
+  XY print's own lies past the SV card's edge (the zoom), so the border round the panel is dressed with a Water print's
+  (`frame.border_splash`, `refs.SPLASH`: svp-054's). It is lifted off that print against the plain border (its border
+  pixels as they are, by how far they stand from ours; a shade of the print's own border stays out), from the window
+  bar's ends down, its copyright line's letters filled from the water round them; the Pokémon's own pop-out lies over
+  it, the rule box and words over both.
 - **A clean panel and text**: what lay under the XY panel is LaMa's near-flat fill, so the SV panel maps its brightness
   as it is (`compose.panel`'s contrast, 0.8) rather than rank for rank, which stretches that fill into blotches; and
   the effect text is broken as a paragraph (`compose_paragraph`, down to -0.6 px a letter) rather than line by line,
@@ -612,7 +618,8 @@ How it works, module by module:
 - `swsh.py` - masks the V frame regions; finds the text block by its white glyphs with a black keyline, the
   Ability badge by colour, and cost icons by circle detection on their fixed slots; LaMa rebuilds the art.
 - `frame.py` - builds the SV frame from real scans (`refs.py`): border, window bar, weakness row and rule box
-  (type-independent), and per type the name bar (name/HP removed), energy icon, panel palette and ink colour.
+  (type-independent), and per type the name bar (name/HP removed), energy icon, panel palette and ink colour; a
+  Water print's splash over its border round the panel (`border_splash`).
 - `compose.py` / `typeset.py` - lays out name, HP, abilities, attacks (justified effect text, italic reminder
   text, damage), weakness row and footer, with constants measured on SV scans.
 - `lifted.py` - HP, damage and weakness-row values, and the energy symbols in effect text, in the print's own

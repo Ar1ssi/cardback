@@ -484,7 +484,7 @@ def compose(card_id, opts, card=None, art=None, panel_contrast=None, min_trackin
     Pokemon-EX passes its own, xyex.clean_art). panel_contrast: see panel (default: rank for rank). min_tracking:
     break effect text as a paragraph (see text_block; default: line by line). popout: (RGB, alpha) HxW of art set over
     the border, window bar and panel (not the rule box, the name bar or any words), as the art of an XY Pokemon-EX ran
-    over its own frame (xyex.popout_layer)."""
+    over its own frame, with the water a print of its type splashes round the panel (xyex.compose_card)."""
     card = card or read_card(card_id)
     art, clean_report = (art, None) if art is not None else clean_art(card_id)
     printed = (tcg.card(card_id).get("types") or [card["type"]])[0]

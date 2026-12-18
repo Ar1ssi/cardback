@@ -292,3 +292,58 @@ class PopOut(unittest.TestCase):
         self.assertGreater(on[100:560, frame.INNER_X1:].sum(), 1500)         # its arm: the right border
         self.assertGreater(on[frame.BAR_Y0:frame.BAR_Y1, frame.INNER_X0:frame.INNER_X1].sum(), 2500)  # legs, the bar
         self.assertEqual(int(on[620:].sum()), 0)                             # no scraps on the panel or the rule box
+
+
+class WaterRoundThePanel(unittest.TestCase):
+    """A Scarlet & Violet Water print's splash over its border, set round the converted card's panel."""
+    H, W = 1024, 733
+    PLAIN, SPLASH = (150, 150, 155), (200, 225, 245)
+
+    def frames(self):
+        from svrestyle import frame
+        plain = np.zeros((self.H, self.W, 4), np.float32)
+        plain[..., :3] = self.PLAIN
+        yy, xx = np.mgrid[:self.H, :self.W]
+        plain[..., 3] = 255 * ((xx < frame.INNER_X0) | (xx >= frame.INNER_X1) | (yy >= frame.PANEL_Y1))
+        scan = plain.copy()
+        scan[..., 3] = 255
+        scan[700:760, 5:25, :3] = self.SPLASH                  # over the border round the panel
+        scan[200:260, 5:25, :3] = self.SPLASH                  # over the border round the art window
+        scan[700:760, 300:400, :3] = self.SPLASH               # behind the panel
+        scan[997:, 150:600, :3] = self.SPLASH                  # under the bottom border's copyright line ...
+        scan[1003:1011, 250:256, :3] = scan[1003:1011, 270:276, :3] = 40     # ... its letters
+        scan[600:640, 710:725, :3] = np.add(self.PLAIN, 8)    # the print's own border a shade off ours
+        return plain, scan
+
+    def test_splash_lifted_off_the_print_round_the_panel_only(self):
+        from svrestyle import frame
+        plain, scan = self.frames()
+        with mock.patch.object(frame, "common_frame", return_value=plain), mock.patch.object(tcg, "scan", return_value=scan):
+            rgb, alpha = frame.border_splash("Water")
+            self.assertIsNone(frame.border_splash("Fire"))
+        self.assertGreater(alpha[710:750, 8:22].min(), 0.9)
+        self.assertEqual(alpha[200:260].max(), 0)               # the Pokemon's own pop-out has the upper border
+        self.assertEqual(alpha[:frame.PANEL_Y1, frame.INNER_X0:frame.INNER_X1].max(), 0)    # not the panel
+        self.assertEqual(alpha[600:640, 710:725].max(), 0)      # nor a shade of the print's own border
+        self.assertLess(np.abs(rgb[1005:1009, 252:254] - self.SPLASH).max(), 30)   # its letters filled from the splash
+        self.assertGreater(alpha[1005:1009, 252:254].min(), 0.9)                    # it runs on under the card's own
+
+    def test_layered(self):
+        red, blue = np.zeros((2, 2, 3), np.float32), np.zeros((2, 2, 3), np.float32)
+        red[..., 0], blue[..., 2] = 255, 255
+        rgb, alpha = xyex.layered((red, np.array([[1, 0], [0, 1]], np.float32)),
+                                  (blue, np.array([[0.5, 0], [0, 0]], np.float32)))
+        np.testing.assert_allclose(alpha, [[1, 0], [0, 1]])
+        np.testing.assert_allclose(rgb[0, 0], (127.5, 0, 127.5))    # the pop-out half over the splash
+        np.testing.assert_allclose(rgb[1, 1], (255, 0, 0))
+
+    @unittest.skipUnless(os.environ.get("SVRESTYLE_CACHE"), "needs the scans' cache (SVRESTYLE_CACHE)")
+    def test_svp054_splash(self):
+        from svrestyle import frame
+        _, alpha = frame.border_splash("Water")
+        on = alpha > 0.5
+        self.assertGreater(on[540:996, :frame.INNER_X0].sum(), 2500)     # down the left border
+        self.assertGreater(on[540:996, frame.INNER_X1:].sum(), 2500)     # the right
+        self.assertGreater(on[frame.PANEL_Y1:].sum(), 6000)              # and along the bottom
+        self.assertEqual(int(on[:frame.SPLASH_ROWS[0]].sum()), 0)
+        self.assertEqual(int(on[:frame.PANEL_Y1, frame.INNER_X0:frame.INNER_X1].sum()), 0)

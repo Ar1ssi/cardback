@@ -307,6 +307,40 @@ def promo_mark():
     return (crop, alpha, x0 + cols.min(), y0 + (rows.min() + rows.max() + 1) / 2, (x0, y0)), int(cols.max() - cols.min() + 1)
 
 
+SPLASH_LIFT = (14, 44)        # RGB levels (max channel) a print's border pixel stands from the plain border's: none of
+                              # the splash, all of it (svp-054's own plain border stands 3-8 from common_frame's)
+SPLASH_ROWS = (470, 540)      # rows over which it comes in: round the panel, from the window bar's ends down
+SPLASH_SPECK = 30             # px: smaller specks are the scan's grain
+COPYRIGHT_BOX = (190, 1000, 545, 1015)  # x0, y0, x1, y1 round the copyright line a print sets on its bottom border
+COPYRIGHT_INK = 110                      # luminance its letters lie under (the border and splash behind: 120 and up)
+
+
+def border_splash(type_name):
+    """(RGB, alpha) HxW, or None for a type with none (refs.SPLASH): the water a Scarlet & Violet print of the type
+    splashes over its border round the panel (Water: svp-054's), lifted off the print against the plain border
+    (common_frame): the print's border pixels as they are, by how far they stand from the plain border's (SPLASH_LIFT),
+    coming in from the window bar's ends down (SPLASH_ROWS); not the grain of the scan, or the letters of its copyright
+    line, which the splash runs under (they are filled from round them: the card sets its own)."""
+    from .imaging import dilate
+    ref = refs.SPLASH.get(refs.DERIVED.get(type_name, type_name))
+    if ref is None:
+        return None
+    scan = tcg.scan(*ref).astype(np.float32)
+    x0, y0, x1, y1 = COPYRIGHT_BOX
+    line = np.clip(scan[y0:y1, x0:x1, :3], 0, 255).astype(np.uint8)
+    letters = dilate(luminance(line) < COPYRIGHT_INK, 1).astype(np.uint8)
+    scan[y0:y1, x0:x1, :3] = cv2.inpaint(line, letters, 3, cv2.INPAINT_TELEA)
+    plain = common_frame().astype(np.float32)
+    yy, xx = np.mgrid[0:H, 0:W]
+    border = ((xx < INNER_X0) | (xx >= INNER_X1) | (yy >= PANEL_Y1)) & (scan[..., 3] > 200)
+    lo, hi = SPLASH_LIFT
+    alpha = np.clip((np.abs(scan[..., :3] - plain[..., :3]).max(-1) - lo) / (hi - lo), 0, 1) * border
+    alpha *= dilate(drop_small(alpha > 0.2, SPLASH_SPECK), 2)                      # its soft edge with it
+    top, full = SPLASH_ROWS
+    alpha *= np.clip((yy - top) / (full - top), 0, 1)
+    return scan[..., :3], alpha.astype(np.float32)
+
+
 def _ref(type_name):
     if type_name not in refs.TYPES and type_name not in refs.DERIVED:
         raise ValueError(f"no Scarlet & Violet frame for type {type_name!r} (have: {', '.join(refs.TYPES)})")
