@@ -523,7 +523,7 @@ class ByHand(unittest.TestCase):
         alpha = np.zeros((self.H, self.W), np.float32)
         alpha[100:300, 100:300] = 1                            # what the rules found
         hand = {"xyp-test": dict(art=[[(320, 120), (380, 120), (380, 180), (320, 180)]],
-                                 not_art=[[(120, 250), (280, 250), (280, 290), (120, 290)]], zone=(300, 100, 400, 200))}
+                                 not_art=[[(120, 250), (280, 250), (280, 290), (120, 290)]], zones=[(300, 100, 400, 200)])}
         with mock.patch.dict(xyex.HAND, hand):
             out_colour, out_alpha = xyex.by_hand("xyp-test", colour, alpha, colour, scan)
             same = xyex.by_hand("xyp-other", colour, alpha, colour, scan)
@@ -534,6 +534,50 @@ class ByHand(unittest.TestCase):
         np.testing.assert_array_equal(out_colour[400:500, 400:500], colour[400:500, 400:500])   # out of its zone
         self.assertIs(same[0], colour)
         self.assertIs(same[1], alpha)
+
+    def test_a_shape_traced_to_decide_alone(self):
+        from svrestyle import frame
+        scan = np.full((self.H, self.W, 4), 255, np.float32)
+        scan[..., :3] = (200, 60, 40)
+        colour = np.full((self.H, self.W, 3), 30, np.float32)
+        alpha = np.zeros((self.H, self.W), np.float32)
+        alpha[540:560, 300:420] = 1                            # the rules' ragged outline round the leg ...
+        alpha[600:610, 300:420] = 1                            # ... and a shape farther off
+        alpha[300:320, 300:420] = 1                            # in the window
+        leg = [(330, 500), (390, 500), (390, 580), (330, 580)]
+        with mock.patch.dict(xyex.HAND, {"xyp-test": dict(alone=[leg], zones=[(320, 490, 400, 590)])}):
+            out_colour, out_alpha = xyex.by_hand("xyp-test", colour, alpha, colour, scan)
+        self.assertGreater(out_alpha[505:575, 335:385].min(), 0.99)     # inside: art
+        self.assertLess(out_alpha[545:555, 318:329].max(), 0.01)        # within the margin (14 px): not
+        self.assertLess(out_alpha[545:555, 392:402].max(), 0.01)
+        np.testing.assert_array_equal(out_alpha[540:560, 300:312], alpha[540:560, 300:312])   # past it: as the rules
+        np.testing.assert_array_equal(out_alpha[600:610], alpha[600:610])                     # found it
+        np.testing.assert_array_equal(out_alpha[:frame.BAR_Y0 - 6], alpha[:frame.BAR_Y0 - 6])   # the window too
+        np.testing.assert_allclose(out_colour[520:560, 345:375], np.broadcast_to([200, 60, 40], (40, 30, 3)), atol=1)
+
+    def test_a_traced_shape_takes_the_prints_colours_over_its_ink_test(self):
+        scan = np.full((self.H, self.W, 4), 255, np.float32)
+        scan[..., :3] = (200, 60, 40)
+        colour = np.full((self.H, self.W, 3), 30, np.float32)
+        alpha = np.zeros((self.H, self.W), np.float32)
+        foot = [(40, 940), (90, 940), (90, 975), (40, 975)]    # over the print's weakness box (xyframe.ROW_BOXES)
+        with mock.patch.dict(xyex.HAND, {"xyp-test": dict(art=[foot], zones=[(30, 930, 145, 985)])}):
+            out_colour, _ = xyex.by_hand("xyp-test", colour, alpha, colour, scan)
+        np.testing.assert_allclose(out_colour[948:968, 50:80], np.broadcast_to([200, 60, 40], (20, 30, 3)), atol=1)
+        np.testing.assert_array_equal(out_colour[948:968, 110:135], colour[948:968, 110:135])   # the box's own print
+
+    @unittest.skipUnless(os.environ.get("SVRESTYLE_CACHE"), "needs the scans' cache (SVRESTYLE_CACHE)")
+    def test_ash_greninja_ex_other_leg(self):
+        from svrestyle.imaging import luminance
+        art, _ = xyex.clean_art("xyp-XY133")
+        colour, alpha = xyex.popout_layer("xyp-XY133", art)
+        for y, x in ((530, 525), (583, 585), (580, 631)):     # the middle foot's pale side and tip, the leg's point
+            self.assertGreater(alpha[y, x], 0.9, (y, x))
+        for y, x in ((536, 515), (580, 620), (540, 610)):     # the bar's gold by it, the water by the point, between
+            self.assertLess(alpha[y, x], 0.1, (y, x))
+        lum = lambda img, y, x: float(luminance(img[y, x][None, None, :3])[0, 0])
+        self.assertLess(lum(colour, 580, 631), 130)            # its point as dark as the print has it
+        self.assertGreater(lum(art, 580, 631), 160)            # (the cleaning took it for the print's ink)
 
     @unittest.skipUnless(os.environ.get("SVRESTYLE_CACHE"), "needs the scans' cache (SVRESTYLE_CACHE)")
     def test_ash_greninja_ex_left_foot(self):

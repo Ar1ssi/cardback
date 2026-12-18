@@ -444,40 +444,62 @@ def held_bubbles(alpha, art):
     return out
 
 
-# Outlines traced by hand on a print (SV coordinates), where its shapes beat any rule: the art over the frame there
-# ("art"), and what is not ("not_art"); inside "zone" (x0, y0, x1, y1) its pop-out takes the print's own colours, which
-# the cleaning took off for the frame's or the print's (a white cuff over the bar, a blue rim among the words).
+# Outlines traced by hand on a print (SV coordinates), where its shapes beat any rule. "art": shapes added to what the
+# rules found; "alone": shapes that alone decide within HAND_MARGIN px round them (the rules' outline replaced: inside
+# is art, the margin not), from the window bar down and inside the border; "not_art": shapes cleared. Inside "zones"
+# (x0, y0, x1, y1) the pop-out takes the print's own colours, which the cleaning took off for the frame's or the
+# print's (a white cuff over the bar, a blue rim among the words).
 XY133_BAND = [(94, 546), (80, 555), (66, 565), (52, 578), (40, 590), (33, 599), (31, 604), (30, 616), (30, 628),
               (28, 638), (22, 648), (12, 653), (0, 656)]                 # the left foot's underside, its toe's rim
 XY133_RIM = [(96, 546), (104, 553), (112, 560), (120, 566), (128, 572), (136, 576), (144, 579), (152, 581),
              (160, 582), (168, 582), (176, 581), (184, 580), (192, 578), (200, 577)]   # the cup's rim under the bubble
+XY133_LEAF = [(505, 495), (507, 488), (513, 484), (520, 485), (530, 491), (540, 501), (550, 511), (560, 523),
+              (568, 535), (576, 545), (583, 555), (588, 565), (591, 575), (591, 582), (588, 586), (582, 588),
+              (575, 587), (568, 583), (560, 578), (550, 572), (544, 566), (538, 558), (532, 552), (527, 546),
+              (522, 539), (517, 532), (513, 525), (510, 516), (507, 506)]   # the middle foot, its pale side and tip
+XY133_RIGHT_LEG = [(641, 470), (642, 480), (642, 500), (640, 520), (637, 540), (633, 560), (630, 576), (627, 587),
+                   (633, 581), (640, 571), (650, 559), (658, 547), (666, 536), (673, 527), (679, 519), (686, 507),
+                   (690, 499), (694, 490), (698, 481), (702, 473), (704, 470)]   # down to its point, by XY's bracket
 HAND = {
     "xyp-XY133": dict(
         art=[[(0, 548), (60, 548), (88, 541)] + XY133_BAND,             # the left foot: sole, the band under it, toe
              [(94, 546), (100, 540), (130, 545), (170, 560), (200, 566)] + XY133_RIM[::-1]],   # the cup's lower left
+        alone=[XY133_LEAF, XY133_RIGHT_LEG],
         not_art=[XY133_RIM + [(200, 690), (0, 690)] + XY133_BAND[::-1]],  # the water under them, behind the panel
-        zone=(0, 495, 205, 690)),
+        zones=[(0, 495, 205, 690), (495, 478, 600, 598), (620, 478, 704, 596)]),
 }
+HAND_MARGIN = 14            # px round a shape traced to decide alone, where the rules' outline is set aside
 HAND_FEATHER = 3            # px the print's colours fade into the art's round a hand-traced zone
 
 
 def by_hand(card_id, colour, alpha, art, scan):
     """(RGB, alpha) with the card's hand-traced outlines (HAND) laid over what the rules found, the print's own colours
-    inside its zone (not over the print's own words and icons): unchanged for a card with none."""
+    inside its zones (not over the print's own words and icons): unchanged for a card with none."""
+    from . import frame
     hand = HAND.get(card_id)
     if hand is None:
         return colour, alpha
+
     def cover(polygons):
         out = np.zeros(alpha.shape, np.float32)
         for points in polygons:
             out = np.maximum(out, xyframe.poly_alpha(points))
         return out
-    alpha = np.minimum(np.maximum(alpha, cover(hand["art"])), 1 - cover(hand["not_art"]))
-    x0, y0, x1, y1 = hand["zone"]
+    alpha = np.maximum(alpha, cover(hand.get("art", [])))
+    alone = cover(hand.get("alone", []))
+    if alone.any():
+        reach = cv2.dilate((alone > 0).astype(np.uint8),
+                           cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * HAND_MARGIN + 1, 2 * HAND_MARGIN + 1))) > 0
+        reach[:frame.BAR_Y0 - 6] = False                         # above: the window, where the art shows anyway
+        reach[:, :frame.INNER_X0] = reach[:, frame.INNER_X1:] = False    # the border keeps what the rules found
+        alpha = np.where(reach, alone, alpha)
+    alpha = np.minimum(alpha, 1 - cover(hand.get("not_art", [])))
     zone = np.zeros(alpha.shape, np.float32)
-    zone[y0:y1, x0:x1] = 1
+    for x0, y0, x1, y1 in hand.get("zones", []):
+        zone[y0:y1, x0:x1] = 1
     own = np.clip(_zoom(_own_print(scan).astype(np.float32), cv2.INTER_LINEAR), 0, 1) > 0.5
-    zone = cv2.GaussianBlur(zone, (0, 0), HAND_FEATHER) * ~own
+    traced = np.maximum(cover(hand.get("art", [])), alone) > 0.5        # a traced shape is the art's, whatever
+    zone = cv2.GaussianBlur(zone, (0, 0), HAND_FEATHER) * (~own | traced)   # the print's ink test took it for
     printed = np.clip(_zoom(scan[..., :3].astype(np.float32)), 0, 255)
     return colour * (1 - zone[..., None]) + printed * zone[..., None], alpha
 

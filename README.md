@@ -436,9 +436,11 @@ lower art behind the text), from its own art (`xyex.py`):
   bubble a leg holds across the bar comes whole (`xyex.held_bubbles`: a Hough circle, clear inside, its rim on a leg;
   XY133's left foot holds one over its own bar), with the hand round it closed up to the leg (its white cuff).
   Where a print's shapes beat any rule, its outline is traced by hand (`xyex.HAND`, SV coordinates, laid over what
-  the rules found by `xyex.by_hand`): XY133's left foot (its sole, the band under it and its toe, the cup under the
-  bubble down to its rim, the water past them), its pop-out coloured from the print there, where the cleaning took the
-  cuff and the rim for the bar's and the print's. It all goes over the border, window bar and panel, under the
+  the rules found by `xyex.by_hand`): shapes added, shapes that alone decide within 14 px of them (from the window bar
+  down, inside the border), shapes cleared, and zones where the pop-out takes the print's own colours (a traced shape's
+  even where the print's ink test took it for words). XY133's left foot (its sole, the band under it and its toe, the
+  cup under the bubble down to its rim, the water past them cleared) and its other leg (the middle foot and the right
+  leg down to its point) are traced so: the cleaning had taken the cuff and the rim for the bar's and the print's. It all goes over the border, window bar and panel, under the
   name bar, rule box and words; nothing lying alone on the panel is taken (the art seen through it, bubbles the text
   and rule box would cut into scraps).
 - **Water round the panel**: Scarlet & Violet Water ex prints splash water over their border round the panel, and the
