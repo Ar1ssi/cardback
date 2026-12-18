@@ -444,7 +444,11 @@ lower art behind the text), from its own art (`xyex.py`):
   which the SV window bar lying higher than the XY one hid) are traced so: the cleaning had taken the cuff and the
   rim for the bar's and the print's. It all goes over the border, window bar and panel, under the
   name bar, rule box and words; nothing lying alone on the panel is taken (the art seen through it, bubbles the text
-  and rule box would cut into scraps).
+  and rule box would cut into scraps). Shapes traced to lie behind the panel (`xyex.behind_by_hand`; XY133's two water
+  drops under its hand, which the cleaning took off with the print) are laid back from the print over the panel at
+  half strength (`xyex.BEHIND_SHOW`: seen through it, muted and tinted with their highlights, as svp-054's panel shows
+  the drops behind it; the panel's own mapping by brightness left only their darkest ink, as grey specks), under the
+  art popping out and the words; the hybrid style shows them whole.
 - **Water round the panel**: Scarlet & Violet Water ex prints splash water over their border round the panel, and the
   XY print's own lies past the SV card's edge (the zoom), so the border round the panel is dressed with a Water print's
   (`frame.border_splash`, `refs.SPLASH`: svp-054's). It is lifted off that print against the plain border (its border

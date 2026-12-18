@@ -103,14 +103,16 @@ brightness as it is and its text breaks as a paragraph (a V's ranks and line-by-
 ran over the XY frame (the Pokemon reaching out of the window, its legs over the window bar, bubbles at the card's
 edge) is set over the SV border, window bar and panel, under the name bar, rule box and text, as svp-054's splash is
 (`xyex.popout_layer`; where the rules fall short, an outline traced by hand in `xyex.HAND`, as XY133's legs
-are), and the border round the panel carries the water a Scarlet & Violet Water print splashes
+are; what is traced to lie behind the panel, as XY133's drops under its hand, shows through it at half strength,
+`xyex.behind_by_hand`), and the border round the panel carries the water a Scarlet & Violet Water print splashes
 over its own (svp-054's, `frame.border_splash`), which shows faintly through the panel too in the panel style
 (`xyex.panel_water`). Only Water; Mega and
 Primal EX are refused; no holofoil yet. Promos print "XYP EN" and a three-figure number with the Black Star mark,
 their copyright year read off the print. Check the art's edges (the XY window's frame should be gone), what runs over
 the border and window bar (whole shapes: legs across the bar to their tips with clean outlines, no bar showing
 through them, feet whole with their pale soles, a bubble a leg holds whole; no scraps on the panel), the water round
-the panel (no hard edge where it comes in or round the copyright line; faint behind the text) and the footer.
+the panel (no hard edge where it comes in or round the copyright line; faint behind the text), what is traced behind
+the panel (XY133's drops: seen through it, muted with their highlights, not grey specks) and the footer.
 
 ## 4. Check before handing over
 Holofoil: add `--foil` (needs the TCG Live extract) for `<card>-front.png`, `<card>-wp.png`, `<card>-wp-ph.png` and

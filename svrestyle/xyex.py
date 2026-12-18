@@ -448,7 +448,15 @@ def held_bubbles(alpha, art):
 # rules found; "alone": shapes that alone decide within HAND_MARGIN px round them (the rules' outline replaced: inside
 # is art, the margin not), from the window bar down and inside the border; "not_art": shapes cleared. Inside "zones"
 # (x0, y0, x1, y1) the pop-out takes the print's own colours, which the cleaning took off for the frame's or the
-# print's (a white cuff over the bar, a blue rim among the words).
+# print's (a white cuff over the bar, a blue rim among the words). "behind": shapes of the print laid back over the
+# panel as seen through it, under the words (behind_by_hand; the hybrid style shows them whole).
+def _ellipse(cx, cy, rx, ry, angle, n=32):
+    """A traced ellipse's outline: n points round it, its rx axis turned angle degrees clockwise."""
+    t, a = np.linspace(0, 2 * np.pi, n, endpoint=False), np.radians(angle)
+    return [(float(cx + rx * np.cos(u) * np.cos(a) - ry * np.sin(u) * np.sin(a)),
+             float(cy + rx * np.cos(u) * np.sin(a) + ry * np.sin(u) * np.cos(a))) for u in t]
+
+
 XY133_BAND = [(94, 546), (80, 555), (66, 565), (52, 578), (40, 590), (33, 599), (31, 604), (30, 616), (30, 628),
               (28, 638), (22, 648), (12, 653), (0, 656)]                 # the left foot's underside, its toe's rim
 XY133_RIM = [(96, 546), (104, 553), (112, 560), (120, 566), (128, 572), (136, 576), (144, 579), (152, 581),
@@ -471,6 +479,8 @@ HAND = {
              XY133_HAND],
         alone=[XY133_LEAF, XY133_RIGHT_LEG],
         not_art=[XY133_RIM + [(200, 690), (0, 690)] + XY133_BAND[::-1]],  # the water under them, behind the panel
+        behind=[_ellipse(421, 563.5, 10.5, 12, 10), _ellipse(471.5, 577, 24.5, 20.5, 35)],   # the drops splashing
+                                                                 # under the hand, seen through the panel
         zones=[(0, 495, 205, 690), (495, 478, 600, 598), (620, 478, 704, 596)]),
 }
 HAND_MARGIN = 14            # px round a shape traced to decide alone, where the rules' outline is set aside
@@ -507,6 +517,26 @@ def by_hand(card_id, colour, alpha, art, scan):
     zone = cv2.GaussianBlur(zone, (0, 0), HAND_FEATHER) * (~own | traced)   # the print's ink test took it for
     printed = np.clip(_zoom(scan[..., :3].astype(np.float32)), 0, 255)
     return colour * (1 - zone[..., None]) + printed * zone[..., None], alpha
+
+
+BEHIND_SHOW = 0.5           # share of a "behind" shape the panel lets through: muted and tinted, its own blues and
+                            # highlights kept, as svp-054's panel shows the drops behind it (mapped by brightness, as
+                            # the panel maps the art, XY133's drops' blues lie on the Water panel's flat middle and only
+                            # their darkest ink showed, grey specks); the hybrid style, with no panel, shows it whole
+
+
+def behind_by_hand(card_id, scan, show=BEHIND_SHOW):
+    """(RGB, alpha) HxW of the card's hand-traced "behind" shapes (HAND) from the print (ART_ZOOM, a soft edge), its
+    alpha the share `show` the panel lets through, or None for a card with none: what the cleaning took off under the
+    panel for the frame's or the print's (XY133's drops under its hand), laid over the panel as seen through it."""
+    shapes = HAND.get(card_id, {}).get("behind", [])
+    if not shapes:
+        return None
+    cover = np.zeros((H, W), np.float32)
+    for points in shapes:
+        cover = np.maximum(cover, xyframe.poly_alpha(points))
+    cover = cv2.GaussianBlur(cover, (0, 0), 0.7)
+    return np.clip(_zoom(scan[..., :3].astype(np.float32)), 0, 255), cover * show
 
 
 def popout_layer(card_id, art):
@@ -608,8 +638,9 @@ def layered(lower, upper):
 def compose_card(card_id, opts, card=None):
     """-> (RGBA HxW, report): the XY Pokemon-EX set as a Scarlet & Violet ex by compose.py: its art popping out over
     the SV frame (popout_layer), over the water a Scarlet & Violet print of its type splashes over the border round
-    the panel (frame.border_splash: the XY print's own lies past the SV card's edge, ART_ZOOM); in the panel style,
-    that print's water under the panel too (panel_water)."""
+    the panel (frame.border_splash: the XY print's own lies past the SV card's edge, ART_ZOOM), and what the hand
+    traced of the print behind the panel, seen through it (behind_by_hand); in the panel style, that print's water
+    under the panel too (panel_water)."""
     from . import frame
     card = card or read_card(card_id)
     art, _ = clean_art(card_id)
@@ -617,6 +648,9 @@ def compose_card(card_id, opts, card=None):
     splash = frame.border_splash(card["type"])
     if splash is not None:
         over = layered(splash, over)
+    behind = behind_by_hand(card_id, tcg.scan(card_id), BEHIND_SHOW if opts.style == "panel" else 1)
+    if behind is not None:                              # under the art popping out and the splash, over the panel
+        over = layered(behind, over)
     under = panel_water(art, card["type"]) if opts.style == "panel" else art      # hybrid shows the art as it is
     return compose.compose(card_id, opts, card=card, art=under, panel_contrast=PANEL_CONTRAST,
                            min_tracking=MIN_TRACKING, popout=over)

@@ -601,3 +601,73 @@ class ByHand(unittest.TestCase):
             self.assertLess(alpha[y, x], 0.1, (y, x))
         self.assertGreater(colour[534, 106].min(), 200)        # its white cuff, as the print has it
         self.assertLess(art[534, 106, :3].min(), 150)          # (the cleaning took it for the bar's silver)
+
+
+class BehindThePanel(unittest.TestCase):
+    """What the hand traced of a print behind the converted card's panel, seen through it (xyex.behind_by_hand)."""
+    H, W = 1024, 733
+    DROP = [(400, 600), (460, 600), (460, 640), (400, 640)]
+
+    def scan(self):
+        scan = np.full((self.H, self.W, 4), 255, np.float32)
+        scan[..., :3] = (200, 60, 40)
+        return scan
+
+    def test_the_prints_shapes_at_the_share_the_panel_shows(self):
+        scan = self.scan()
+        with mock.patch.dict(xyex.HAND, {"xyp-test": dict(behind=[self.DROP])}):
+            rgb, alpha = xyex.behind_by_hand("xyp-test", scan)
+            _, whole = xyex.behind_by_hand("xyp-test", scan, show=1)
+            self.assertIsNone(xyex.behind_by_hand("xyp-other", scan))
+        np.testing.assert_allclose(alpha[605:635, 405:455], xyex.BEHIND_SHOW, atol=1e-3)
+        np.testing.assert_allclose(whole[605:635, 405:455], 1, atol=1e-3)
+        np.testing.assert_allclose(rgb[605:635, 405:455], np.broadcast_to([200, 60, 40], (30, 50, 3)), atol=1)
+        self.assertLess(alpha[:595].max(), 1e-3)                 # nothing round it
+        self.assertLess(alpha[645:].max(), 1e-3)
+        self.assertLess(alpha[:, :395].max(), 1e-3)
+
+    def test_a_traced_ellipse(self):
+        cover = xyframe.poly_alpha(xyex._ellipse(400, 600, 30, 10, 90))    # its long axis turned upright
+        self.assertGreater(cover[575, 400], 0.99)                # 25 px up and down: in
+        self.assertGreater(cover[625, 400], 0.99)
+        self.assertLess(cover[600, 415], 0.01)                   # 15 px across: out
+        self.assertLess(cover[600, 385], 0.01)
+
+    def test_under_the_art_popping_out_over_the_panel_hybrid_whole(self):
+        from svrestyle import compose, frame
+        colour = np.full((self.H, self.W, 3), 30, np.float32)
+        alpha = np.zeros((self.H, self.W), np.float32)
+        alpha[595:610, 400:460] = 1                              # a hand over the drop's top
+        art = np.zeros((self.H, self.W, 4), np.float32)
+        layers = {}
+
+        def drawn(card_id, opts, popout=None, **_):
+            layers[opts.style] = popout
+            return None, None
+        with mock.patch.dict(xyex.HAND, {"xyp-test": dict(behind=[self.DROP])}), \
+                mock.patch.object(xyex, "clean_art", return_value=(art, None)), \
+                mock.patch.object(xyex, "popout_layer", return_value=(colour, alpha)), \
+                mock.patch.object(xyex, "panel_water", side_effect=lambda art, type_name: art), \
+                mock.patch.object(frame, "border_splash", return_value=None), \
+                mock.patch.object(tcg, "scan", return_value=self.scan()), \
+                mock.patch.object(compose, "compose", side_effect=drawn):
+            for style in ("panel", "hybrid"):
+                xyex.compose_card("xyp-test", compose.Options(style=style), card={"type": "Water"})
+        rgb, cover = layers["panel"]
+        self.assertAlmostEqual(float(cover[625, 430]), xyex.BEHIND_SHOW, places=3)     # seen through the panel
+        np.testing.assert_allclose(rgb[625, 430], (200, 60, 40), atol=1)
+        self.assertAlmostEqual(float(cover[603, 430]), 1, places=3)                   # the hand over it
+        np.testing.assert_allclose(rgb[603, 430], (30, 30, 30), atol=1)
+        self.assertAlmostEqual(float(layers["hybrid"][1][625, 430]), 1, places=3)      # no panel: whole
+
+    @unittest.skipUnless(os.environ.get("SVRESTYLE_CACHE"), "needs the scans' cache (SVRESTYLE_CACHE)")
+    def test_ash_greninja_ex_drops(self):
+        from svrestyle.imaging import luminance
+        rgb, alpha = xyex.behind_by_hand("xyp-XY133", tcg.scan("xyp-XY133"))
+        for y, x in ((563, 421), (577, 471)):                    # the two drops under its hand
+            self.assertAlmostEqual(float(alpha[y, x]), xyex.BEHIND_SHOW, places=2, msg=(y, x))
+        on = alpha > 0.01
+        self.assertEqual(int(on.sum() - on[545:605, 403:502].sum()), 0)    # nothing else
+        lum = luminance(rgb)[alpha > 0.49]
+        self.assertGreater(float(lum.max()), 240)                # their highlights
+        self.assertLess(float(lum.min()), 60)                    # and their deep blue, as the print has them
