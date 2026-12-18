@@ -174,6 +174,8 @@ STREAK, NOTCH = 5, 7            # px: runs off a leg thinner than STREAK are the
 CUT_ROWS = (57, 98)             # px above the SV window bar and under it that GrabCut redraws a leg's outline in
 CUT_RISE, CUT_FAR = 60, 30      # px: a leg may run on up into the window this far; art farther than CUT_FAR from it is not
                                 # leg (the sky, the water)
+CUT_NEAR = 20                   # px: where the print stood out from its frame this near a leg, it may be leg too (a
+                                # pale sole the bar's colours were taken off with)
 CUT_ITERATIONS, CUT_SEED = 8, 7
 BUBBLE_R = (25, 70)             # px: the radius of a clear bubble a leg holds across the bar (XY133's: 42-48)
 BUBBLE_CLEAR = (0.15, 0.8)      # a bubble's middle: saturation under, value over (clear water; XY133's 0.07, 0.92)
@@ -195,12 +197,10 @@ def _bar_colours(rgb):
     return (sat < 0.25) | (val < 0.2) | ((hue > 35) & (hue < 60) & (sat > 0.4))
 
 
-def popout(scan, type_name):
-    """bool HxW, on the print: the solid shapes of art standing out by POPOUT_DIFF from the XY frame under them (the
-    name bar and the panel as the type's layers show them, the side strips as each of their columns' colour down the
-    strip), not the print's own words and icons, the rule box or the window bar's own colours; objects (OBJECT_SAT,
-    OBJECT_DARK) that come out of the art beside the frame (_comes_out), a small one on a strip taken whole (a bubble's
-    hull)."""
+def _over_frame(scan, type_name):
+    """bool HxW, on the print: what stands out by POPOUT_DIFF from the XY frame under it (the name bar and the panel as
+    the type's layers show them, the side strips as each of their columns' colour down the strip), not the print's
+    own words and icons or the rule box."""
     rgb = scan[..., :3]
     diff = np.zeros(rgb.shape[:2], np.float32)
     for layer in (xyframe.bar(type_name, False), xyframe.panel(type_name)):
@@ -210,7 +210,17 @@ def popout(scan, type_name):
     for x0, x1 in STRIPS:
         strip = rgb[y0:y1, x0:x1]
         diff[y0:y1, x0:x1] = np.abs(strip - np.median(strip, axis=0)).max(-1)
-    out = (diff > POPOUT_DIFF) & ~xyframe.own_print(scan) & ~(xyframe.poly_alpha(xyframe.RULE_BOX) > 0.5)
+    return (diff > POPOUT_DIFF) & ~xyframe.own_print(scan) & ~(xyframe.poly_alpha(xyframe.RULE_BOX) > 0.5)
+
+
+def popout(scan, type_name):
+    """bool HxW, on the print: the solid shapes of art standing out by POPOUT_DIFF from the XY frame under them (the
+    name bar and the panel as the type's layers show them, the side strips as each of their columns' colour down the
+    strip), not the print's own words and icons, the rule box or the window bar's own colours; objects (OBJECT_SAT,
+    OBJECT_DARK) that come out of the art beside the frame (_comes_out), a small one on a strip taken whole (a bubble's
+    hull)."""
+    rgb = scan[..., :3]
+    out = _over_frame(scan, type_name)
     b0, b1 = xyframe.WINDOW_BAR
     out[b0 - 2:b1 + 2] &= ~_bar_colours(rgb[b0 - 2:b1 + 2])
     out = cv2.morphologyEx(out.astype(np.uint8), cv2.MORPH_OPEN,
@@ -323,15 +333,15 @@ def grow_legs(alpha, art, band, cols):
     return out
 
 
-def cut_legs(alpha, art):
+def cut_legs(alpha, art, maybe=None):
     """alpha with the legs' outlines across the SV window bar and down to their tips redrawn by GrabCut on the art
-    (CUT_ROWS round the bar, inside the border): from what grow_legs found (the leg for sure where it is solid, maybe
-    where it is not), up into the window (CUT_RISE), and not the art farther off (CUT_FAR). Colour alone takes a leg's
-    pale side for the sky or the water round it and leaves the bar showing through its highlights; the cut follows its
-    outline."""
+    (CUT_ROWS round the bar, the card's width: a foot runs over the border too): from what grow_legs found (the leg for
+    sure where it is solid, maybe where it is not), and maybe (bool HxW: more that may be leg), up into the window
+    (CUT_RISE), and not the art farther off (CUT_FAR). Colour alone takes a leg's pale side for the sky or the water
+    round it and leaves the bar showing through its highlights; the cut follows its outline."""
     from . import frame
     y0, y1 = frame.BAR_Y0 - CUT_ROWS[0], frame.BAR_Y1 + CUT_ROWS[1]
-    x0, x1 = frame.INNER_X0, frame.INNER_X1
+    x0, x1 = 0, W
     a = alpha[y0:y1, x0:x1]
     seed = (a > 0.3).astype(np.uint8)
     if not seed.any():
@@ -343,6 +353,8 @@ def cut_legs(alpha, art):
     mask = np.full(a.shape, cv2.GC_PR_BGD, np.uint8)
     mask[~(cv2.dilate(seed, disc(CUT_FAR)) > 0) & ~rise] = cv2.GC_BGD
     mask[seed > 0] = cv2.GC_PR_FGD
+    if maybe is not None:
+        mask[maybe[y0:y1, x0:x1]] = cv2.GC_PR_FGD
     mask[cv2.erode((a > 0.9).astype(np.uint8), disc(3)) > 0] = cv2.GC_FGD
     img = cv2.cvtColor(np.clip(art[y0:y1, x0:x1, :3], 0, 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
     cv2.setRNGSeed(CUT_SEED)                                     # its colour models start from k-means: the same cut
@@ -397,14 +409,19 @@ def popout_layer(card_id, art):
     (held_bubbles); its colours the art's own."""
     from . import frame
     scan = tcg.scan(card_id)
-    shape = popout(scan, (tcg.card(card_id).get("types") or ["Water"])[0]).astype(np.float32)
+    type_name = (tcg.card(card_id).get("types") or ["Water"])[0]
+    shape = popout(scan, type_name).astype(np.float32)
     alpha = np.clip(_zoom(shape, cv2.INTER_LINEAR), 0, 1)
     near = np.zeros(alpha.shape, bool)                   # the border's inner edge, either side
     near[:, frame.INNER_X0 - 12:frame.INNER_X0 + 6] = near[:, frame.INNER_X1 - 6:frame.INNER_X1 + 12] = True
     bridged = cv2.dilate((alpha > 0.5).astype(np.uint8), np.ones((1, 2 * BRIDGE + 1), np.uint8)) > 0
     alpha[near & bridged] = 1.0
     alpha = grow_legs(alpha, art, (frame.BAR_Y0 - 6, frame.BAR_Y1 + 4), (frame.INNER_X0, frame.INNER_X1))
-    alpha = held_bubbles(cut_legs(alpha, art), art)
+    # where the print stood out from its frame next to a leg, it may be leg too (a pale sole the bar's colours went with)
+    stood_out = np.clip(_zoom(_over_frame(scan, type_name).astype(np.float32), cv2.INTER_LINEAR), 0, 1) > 0.5
+    near = cv2.dilate((alpha > 0.5).astype(np.uint8),
+                      cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * CUT_NEAR + 1, 2 * CUT_NEAR + 1))) > 0
+    alpha = held_bubbles(cut_legs(alpha, art, stood_out & near), art)
     alpha = np.maximum(alpha, fill_holes(alpha > 0.5, HOLE_MAX))
     alpha = cv2.GaussianBlur(alpha, (0, 0), 0.6)
     return art[..., :3], alpha

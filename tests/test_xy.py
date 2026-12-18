@@ -415,6 +415,17 @@ class LegsAcrossTheBar(unittest.TestCase):
         self.assertLess(out[540:, 360:].max(), 0.05)            # nor the water
         np.testing.assert_array_equal(out[:frame.BAR_Y0 - 6], alpha[:frame.BAR_Y0 - 6])  # the window as it was
 
+    def test_where_the_print_stood_out_the_cut_may_take_a_pale_part(self):
+        art = self.art()
+        art[530:570, 240:300, :3] = (231, 231, 183)             # a pale sole at the leg's side
+        alpha = np.zeros((self.H, self.W), np.float32)
+        alpha[440:575, 300:340] = 1
+        maybe = np.zeros((self.H, self.W), bool)
+        maybe[530:570, 240:270] = True                          # half of it stood out from the print's frame
+        self.assertGreater(xyex.cut_legs(alpha, art, maybe)[535:565, 245:295].min(), 0.9)    # all of it comes
+        self.assertLess(xyex.cut_legs(alpha, art)[535:565, 245:295].max(), 0.1)              # not by colour alone
+        self.assertLess(xyex.cut_legs(alpha, art, maybe)[535:565, 160:225].max(), 0.05)      # nor the water by it
+
     def test_a_clear_bubble_a_leg_holds_comes_whole(self):
         from svrestyle import frame
         art = self.art()
@@ -439,7 +450,8 @@ class LegsAcrossTheBar(unittest.TestCase):
     def test_ash_greninja_ex_legs_and_bubble(self):
         art, _ = xyex.clean_art("xyp-XY133")
         _, alpha = xyex.popout_layer("xyp-XY133", art)
-        for y, x in ((492, 520), (500, 318), (505, 141)):     # the middle foot's top across the bar, the left
-            self.assertGreater(alpha[y, x], 0.9, (y, x))        # foot's tip, the bubble it holds
+        for y, x in ((492, 520), (500, 318), (505, 141),      # the middle foot's top across the bar, the left
+                     (540, 15), (540, 45)):                     # foot's tip, the bubble it holds; the left foot's
+            self.assertGreater(alpha[y, x], 0.9, (y, x))        # sole, over the border and the panel
         for y, x in ((500, 470), (500, 610), (540, 470)):      # the sky and water round them
             self.assertLess(alpha[y, x], 0.1, (y, x))
