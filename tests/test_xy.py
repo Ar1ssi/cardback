@@ -347,3 +347,43 @@ class WaterRoundThePanel(unittest.TestCase):
         self.assertGreater(on[frame.PANEL_Y1:].sum(), 6000)              # and along the bottom
         self.assertEqual(int(on[:frame.SPLASH_ROWS[0]].sum()), 0)
         self.assertEqual(int(on[:frame.PANEL_Y1, frame.INNER_X0:frame.INNER_X1].sum()), 0)
+
+
+class WaterUnderThePanel(unittest.TestCase):
+    """The water a Scarlet & Violet Water print shows behind its panel, under the converted card's (xyex.panel_water)."""
+    H, W = 1024, 733
+
+    def test_its_brightness_under_the_panel_only(self):
+        from svrestyle import frame, xycompose
+        from svrestyle.imaging import luminance
+        art = np.full((self.H, self.W, 4), 255, np.float32)
+        art[..., :3] = 200
+        water = np.full((self.H, self.W, 4), 255, np.float32)
+        water[..., :3] = 150
+        water[600:700, 60:70, :3] = 250                        # a splash streak by the panel's left edge
+        water[600:700, 360:370, :3] = 250                      # one behind the text
+        water[600:700, 30:34, :3] = 250                        # the print's own panel rim
+        water[200:300, 300:400, :3] = 250                      # its Pokemon, in the art window
+        with mock.patch.object(xycompose, "clean_art", return_value=(water, None)):
+            out = xyex.panel_water(art, "Water")
+            self.assertIs(xyex.panel_water(art, "Fire"), art)
+        np.testing.assert_array_equal(out[:frame.BAR_Y1], art[:frame.BAR_Y1])     # the window and its bar untouched
+        lift = lambda y, x: float(luminance(out[y, x, :3]) - 200)
+        swing = xyex.PANEL_WATER[0] * 100                                         # its 100-level streak, swung
+        self.assertAlmostEqual(lift(650, 65), swing, delta=swing * 0.1)           # in full by the edge
+        self.assertAlmostEqual(lift(650, 365), swing * xyex.PANEL_WATER[2], delta=swing * 0.05)   # faint behind the text
+        self.assertAlmostEqual(lift(650, 32), 0, delta=0.5)                       # not the print's own rim
+        self.assertAlmostEqual(lift(800, 365), 0, delta=0.5)                      # its flat water changes nothing
+
+    @unittest.skipUnless(os.environ.get("SVRESTYLE_CACHE"), "needs the scans' cache (SVRESTYLE_CACHE)")
+    def test_svp054_water_under_ash_greninja_ex(self):
+        from svrestyle import frame
+        from svrestyle.imaging import luminance
+        art, _ = xyex.clean_art("xyp-XY133")
+        out = xyex.panel_water(art, "Water")
+        np.testing.assert_array_equal(out[:frame.BAR_Y1], art[:frame.BAR_Y1])
+        lum = lambda img, rows, cols: luminance(img[rows, cols, :3])
+        band, middle = (slice(600, 980), slice(40, 140)), (slice(620, 860), slice(250, 480))
+        self.assertGreater(lum(out, *band).std(), lum(art, *band).std() + 10)    # its splash by the left edge
+        change = float(np.abs(lum(out, *middle) - lum(art, *middle)).mean())
+        self.assertTrue(3 < change < 20, change)                                  # faint behind the text

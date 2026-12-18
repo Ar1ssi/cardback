@@ -435,7 +435,11 @@ lower art behind the text), from its own art (`xyex.py`):
   (`frame.border_splash`, `refs.SPLASH`: svp-054's). It is lifted off that print against the plain border (its border
   pixels as they are, by how far they stand from ours; a shade of the print's own border stays out), from the window
   bar's ends down, its copyright line's letters filled from the water round them; the Pokémon's own pop-out lies over
-  it, the rule box and words over both.
+  it, the rule box and words over both. In the panel style the print's water shows faintly through the panel too
+  (`xyex.panel_water`; the XY panel came off over LaMa's near-flat fill): the art behind its panel, its frame and print
+  rebuilt by LaMa, under ours as brightness (all the panel maps), its swing boosted 1.8x against the panel's
+  contrast; in full by the panel's edges, where the splash comes in off the border, 45% behind the text, none in the
+  art window.
 - **A clean panel and text**: what lay under the XY panel is LaMa's near-flat fill, so the SV panel maps its brightness
   as it is (`compose.panel`'s contrast, 0.8) rather than rank for rank, which stretches that fill into blotches; and
   the effect text is broken as a paragraph (`compose_paragraph`, down to -0.6 px a letter) rather than line by line,

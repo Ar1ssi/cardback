@@ -13,7 +13,8 @@ Shield V is (`python -m svrestyle card xyp-XY133`).
   strips and bar, bubbles in from the card's edge, set over the SV border, window bar and panel as svp-054's splash
   is, under the name bar, rule box and words. Nothing that lies alone on the panel (the art seen through it). The
   border round the panel carries the water a Scarlet & Violet Water print splashes over its own (frame.border_splash):
-  the XY print's own lies past the SV card's edge.
+  the XY print's own lies past the SV card's edge. In the panel style, that print's water shows faintly through the
+  panel too (panel_water): the XY panel came off over LaMa's near-flat fill.
 - The SV panel is mapped from the art's brightness as it is, and the effect text broken as a paragraph
   (PANEL_CONTRAST, MIN_TRACKING): the way a V is set would blotch the rebuilt lower card and space lines out.
 - The card: TCGdex's record read as compose.read_card reads a V. "EX" becomes "ex", and so does "Pokémon-EX" in effect
@@ -347,6 +348,55 @@ def clean_art(card_id):
     return art, mask
 
 
+# The water a Scarlet & Violet Water print shows behind its panel (refs.SPLASH's print), under the converted card's
+# panel: the XY panel came off over LaMa's near-flat fill, and it was too plain once the border round it carried water.
+PANEL_WATER = (1.8, 1.0, 0.45)   # its brightness swing x1.8 (the panel maps brightness at PANEL_CONTRAST, which flattens
+                                 # it); in full by the panel's edges, where the splash comes in off the border; 45% of it
+                                 # behind the text
+WATER_EDGE = (8, 10, 140)        # px in from the panel's edges: none (the print's own panel rim), rising to full, then
+                                 # fading to the middle's share
+
+
+def _water_weight():
+    """HxW float32: how much of the print's water lies under the panel (PANEL_WATER, WATER_EDGE), from under the
+    window bar (fading in over 30 px below it) to the panel's edges."""
+    from . import frame
+    skip, rise, reach = WATER_EDGE
+    _, edge_share, middle = PANEL_WATER
+    xx, yy = np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32)
+
+    def bump(d):                                         # d: px in from an edge
+        up = np.clip((d - skip) / rise, 0, 1)
+        down = np.clip(1 - (d - skip - rise) / reach, 0, 1)
+        return 0.5 - 0.5 * np.cos(np.pi * np.minimum(up, down))
+    near = np.maximum(np.maximum(bump(xx - frame.INNER_X0)[None, :], bump(frame.INNER_X1 - 1 - xx)[None, :]),
+                      bump(frame.PANEL_Y1 - 1 - yy)[:, None])
+    inside = ((xx >= frame.INNER_X0 + skip) & (xx < frame.INNER_X1 - skip))[None, :] & (yy < frame.PANEL_Y1 - skip)[:, None]
+    weight = middle * inside + (edge_share - middle) * near
+    return (weight * np.clip((yy - frame.BAR_Y1) / 30, 0, 1)[:, None]).astype(np.float32)
+
+
+def panel_water(art, type_name):
+    """art with the water a Scarlet & Violet print of the type shows behind its panel set under the SV panel
+    (refs.SPLASH: svp-054's, its frame and print rebuilt by LaMa, xycompose.clean_art): its brightness only, which is
+    all the panel maps, swung PANEL_WATER[0] times round our panel's own middle, as much of it as _water_weight lays
+    there (past 0-255 where it is brightest: the panel maps it, nothing shows it). The art window is left as it is;
+    art unchanged for a type with no such print."""
+    from . import frame, refs, xycompose
+    ref = refs.SPLASH.get(refs.DERIVED.get(type_name, type_name))
+    if ref is None:
+        return art
+    water, _ = xycompose.clean_art(ref[0])
+    rows, cols = slice(frame.BAR_Y0, frame.PANEL_Y1), slice(frame.INNER_X0, frame.INNER_X1)    # compose.panel's
+    lum, wlum = luminance(art[..., :3]), luminance(water[..., :3])
+    swing = PANEL_WATER[0]
+    target = np.median(lum[rows, cols]) + swing * (wlum - np.median(wlum[rows, cols]))
+    weight = _water_weight()
+    out = art.copy()
+    out[..., :3] = art[..., :3] + (weight * (target - lum))[..., None]
+    return out
+
+
 def layered(lower, upper):
     """(RGB, alpha) of one layer laid over another, each (RGB, alpha) HxW."""
     (rgb0, a0), (rgb1, a1) = lower, upper
@@ -358,7 +408,8 @@ def layered(lower, upper):
 def compose_card(card_id, opts, card=None):
     """-> (RGBA HxW, report): the XY Pokemon-EX set as a Scarlet & Violet ex by compose.py: its art popping out over
     the SV frame (popout_layer), over the water a Scarlet & Violet print of its type splashes over the border round
-    the panel (frame.border_splash: the XY print's own lies past the SV card's edge, ART_ZOOM)."""
+    the panel (frame.border_splash: the XY print's own lies past the SV card's edge, ART_ZOOM); in the panel style,
+    that print's water under the panel too (panel_water)."""
     from . import frame
     card = card or read_card(card_id)
     art, _ = clean_art(card_id)
@@ -366,5 +417,6 @@ def compose_card(card_id, opts, card=None):
     splash = frame.border_splash(card["type"])
     if splash is not None:
         over = layered(splash, over)
-    return compose.compose(card_id, opts, card=card, art=art, panel_contrast=PANEL_CONTRAST,
+    under = panel_water(art, card["type"]) if opts.style == "panel" else art      # hybrid shows the art as it is
+    return compose.compose(card_id, opts, card=card, art=under, panel_contrast=PANEL_CONTRAST,
                            min_tracking=MIN_TRACKING, popout=over)

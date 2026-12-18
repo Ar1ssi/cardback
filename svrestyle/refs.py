@@ -37,4 +37,4 @@ ALAKAZAM = ("sv03.5-065", "740ba021ae2516bd")   # window bar, weakness row lines
 HOUNDOUR = ("sv03-131", "f7d14b556ad66942")     # a Basic with a clean border (ex cards' art spills over theirs)
 CHIEN_PAO = TYPES["Water"]                      # Ability badge (blue panel keys cleanly against red and silver)
 GRENINJA_PROMO = ("svp-054", "1ee282d0269f6a73")  # the Black Star promo mark a promo prints after its number
-SPLASH = {"Water": GRENINJA_PROMO}    # a print of the type splashing water over its border round the panel
+SPLASH = {"Water": GRENINJA_PROMO}    # a print of the type with water over its border round the panel and behind it
