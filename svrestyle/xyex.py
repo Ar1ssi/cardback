@@ -9,6 +9,9 @@ Shield V is (`python -m svrestyle card xyp-XY133`).
   rule box go whole. LaMa rebuilds what was taken off; most of it is the lower card, which the SV panel covers again.
 - The XY art window is laid over the SV one (ART_ZOOM, 8.5%): the XY window's own frame (its side strips, the bars)
   goes under the SV border and bars, and what the XY art shows outside its window with it.
+- What runs over the XY frame runs over the SV one (popout_layer): the Pokemon reaching out over the window's side
+  strips and bar, bubbles in from the card's edge, set over the SV border, window bar and panel as svp-054's splash
+  is, under the name bar, rule box and words. Nothing that lies alone on the panel (the art seen through it).
 - The SV panel is mapped from the art's brightness as it is, and the effect text broken as a paragraph
   (PANEL_CONTRAST, MIN_TRACKING): the way a V is set would blotch the rebuilt lower card and space lines out.
 - The card: TCGdex's record read as compose.read_card reads a V. "EX" becomes "ex", and so does "Pokémon-EX" in effect
@@ -23,7 +26,7 @@ import cv2
 import numpy as np
 
 from . import cache, compose, inpaint, tcg, xyframe
-from .imaging import dilate, fill_holes, hsv, load_rgba, luminance, save_rgba
+from .imaging import dilate, drop_small, fill_holes, hsv, load_rgba, luminance, save_rgba
 
 W, H = 733, 1024
 CLEAN_VERSION = 4
@@ -147,11 +150,185 @@ def xy_print(scan, type_name):
     y0, y1 = xyframe.WINDOW_BAR
     band = np.zeros(out.shape, bool)
     band[y0 - 2:y1 + 2, xyframe.TUBE_X[0] - 6:xyframe.SLEEVE_X[1] + 4] = True
-    hue, sat, val = hsv(rgb)
-    bar_colours = (sat < 0.25) | (val < 0.2) | ((hue > 35) & (hue < 60) & (sat > 0.4))
-    out |= band & bar_colours
+    out |= band & _bar_colours(rgb)
     out = fill_holes(dilate(out, 1), max_area=60)     # anti-aliased edges, single frame pixels inside the art's grain
     return out | (scan[..., 3] < 255)                 # the transparent corners: LaMa must not see their black
+
+
+# Art popping out of the frame. XY133's Pokemon and bubbles run over its own frame (the window's side strips, the
+# window bar, the panel): those shapes are set over the Scarlet & Violet frame again (its border, window bar and panel,
+# not its name bar, rule box or words), as Scarlet & Violet prints let the art's splash run over theirs (svp-054). The
+# strips go under the SV border (ART_ZOOM), so what ran over them runs over it; a leg over the XY window bar is followed
+# up across the SV one, which lies higher on the art, and down to its tip.
+POPOUT_DIFF = 45           # RGB levels a pixel stands out from the frame under it to be art over the frame
+POPOUT_MIN = 150           # px: smaller shapes are the frame's grain or the art's faint speed lines, not objects
+STRIPS, STRIP_ROWS = ((28, 53), (679, 706)), (100, 506)   # the XY window's side strips: columns, rows
+GROW_STEPS, GROW_TOL = 60, 30   # a leg popping out under the XY bar is followed through the art, a pixel a step, ...
+GROW_DOWN = 80                  # ... across the SV window bar and down to this many px under it, into colours ...
+LEG_SAT, LEG_VAL = 0.5, 0.8     # ... like a leg's under the bar: saturated, not light (the water round it is lighter)
+STREAK, NOTCH = 5, 7            # px: runs off a leg thinner than STREAK are the water's streaks; gaps across it narrower
+                                # than NOTCH (its highlights) close
+CONTINUE_TOL, CONTINUE_SHARE = 60, 0.5   # a shape on a strip goes on past its edge into the art: on this share of
+                                         # its rows there, within CONTINUE_TOL RGB levels of the art 2-5 px past it
+HOLE_MAX = 120             # px (SV): holes a shape's alpha closes (the grain its outline left out)
+HULL_MAX = 2000             # px: shapes up to this size (bubbles, a blade's tip) are taken whole
+CLOSE = 9                  # px: gaps a bigger shape's outline closes
+BRIDGE = 7                 # px a shape over the SV border is carried on towards the window's art (the strip's own
+                           # edge line lay between them on the XY card)
+OBJECT_SAT, OBJECT_DARK = 0.3, 0.35  # an object's mean saturation at least (XY133's bubbles and legs 0.32-0.95; its
+                                     # splash and speed lines under 0.1), or its mean value at most (a black blade)
+
+
+def _bar_colours(rgb):
+    """bool HxW: the window bar's black, gold and silver."""
+    hue, sat, val = hsv(rgb)
+    return (sat < 0.25) | (val < 0.2) | ((hue > 35) & (hue < 60) & (sat > 0.4))
+
+
+def popout(scan, type_name):
+    """bool HxW, on the print: the solid shapes of art standing out by POPOUT_DIFF from the XY frame under them (the
+    name bar and the panel as the type's layers show them, the side strips as each of their columns' colour down the
+    strip), not the print's own words and icons, the rule box or the window bar's own colours; objects (OBJECT_SAT,
+    OBJECT_DARK) that come out of the art beside the frame (_comes_out), a small one on a strip taken whole (a bubble's
+    hull)."""
+    rgb = scan[..., :3]
+    diff = np.zeros(rgb.shape[:2], np.float32)
+    for layer in (xyframe.bar(type_name, False), xyframe.panel(type_name)):
+        on = layer[..., 3] > 127
+        diff[on] = np.abs(rgb - layer[..., :3]).max(-1)[on]
+    y0, y1 = STRIP_ROWS
+    for x0, x1 in STRIPS:
+        strip = rgb[y0:y1, x0:x1]
+        diff[y0:y1, x0:x1] = np.abs(strip - np.median(strip, axis=0)).max(-1)
+    out = (diff > POPOUT_DIFF) & ~xyframe.own_print(scan) & ~(xyframe.poly_alpha(xyframe.RULE_BOX) > 0.5)
+    b0, b1 = xyframe.WINDOW_BAR
+    out[b0 - 2:b1 + 2] &= ~_bar_colours(rgb[b0 - 2:b1 + 2])
+    out = cv2.morphologyEx(out.astype(np.uint8), cv2.MORPH_OPEN,
+                           cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))) > 0
+    out = fill_holes(drop_small(out, POPOUT_MIN), max_area=400)     # a bubble's middle lets the frame show through
+    # objects (the Pokemon, bubbles: coloured; a dark blade), not the art's white splash and speed lines over the strips
+    n, labels = cv2.connectedComponents(out.astype(np.uint8))
+    _, sat, val = hsv(rgb)
+    ids = labels.ravel()
+    area = np.maximum(np.bincount(ids, minlength=n), 1)
+    keep = (np.bincount(ids, sat.ravel(), n) / area >= OBJECT_SAT) | (np.bincount(ids, val.ravel(), n) / area <= OBJECT_DARK)
+    keep[0] = False
+    # that come out of the art beside the frame (_comes_out); not one alone on the panel (the art's light seen through
+    # it, a bubble the SV text and rule box would cut into scraps) or the name bar (the SV one covers it)
+    kind = {}
+    for i in np.flatnonzero(keep):
+        kind[i] = _comes_out(labels == i, rgb)
+        keep[i] = kind[i] is not None
+    out = keep[labels]
+    # a bubble stands out by its rim; its pale middle matches the frame and lies open where it runs off the strip: a
+    # small shape is taken whole (its hull)
+    hulls = np.zeros(out.shape, np.uint8)
+    for i in np.flatnonzero(keep):
+        if kind[i] == "strip" and area[i] < HULL_MAX:        # a leg's hull would take the water beside it
+            ys, xs = np.nonzero(labels == i)
+            cv2.fillConvexPoly(hulls, cv2.convexHull(np.stack([xs, ys], 1).astype(np.int32)), 1)
+    # a bigger one (a limb) keeps its outline, its gaps closed where its colour met the strip's
+    closed = cv2.morphologyEx(out.astype(np.uint8), cv2.MORPH_CLOSE,
+                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (CLOSE, CLOSE))) > 0
+    return closed | (hulls > 0)
+
+
+def _goes_on(shape, rgb, edge, outward):
+    """bool: shape (HxW) meets a strip's edge and goes on past it into the art. edge: the first column past the strip,
+    outward: +1 or -1 the way out. On CONTINUE_SHARE of the rows it comes within 6 px of the edge on, its own colour
+    there is within CONTINUE_TOL of the art's 2-5 px past the edge."""
+    inside = [edge - outward * k for k in range(1, 7)]
+    past = [edge + outward * k for k in range(2, 6)]
+    if min(past) < 0 or max(past) >= shape.shape[1]:
+        return False
+    near = shape[:, inside]
+    rows = np.flatnonzero(near.any(1))
+    if len(rows) < 3:
+        return False
+    own = (rgb[rows][:, inside] * near[rows][..., None]).sum(1) / near[rows].sum(1)[:, None]
+    return (np.abs(own - rgb[rows][:, past].mean(1)).max(-1) <= CONTINUE_TOL).mean() >= CONTINUE_SHARE
+
+
+def _comes_out(shape, rgb):
+    """-> "strip", "bar" or None: a shape over the XY frame (on the print) is art coming out over it. On a side strip it
+    goes on past one of the strip's edges (_goes_on: the Pokemon reaching out of the window, a bubble in from the
+    card's edge), where art seen through the strip, or caught between its edges, does not; on the window bar it comes
+    down out of the window (a leg)."""
+    y0, y1 = STRIP_ROWS
+    on = np.zeros_like(shape)
+    on[y0:y1] = shape[y0:y1]
+    for x0, x1 in STRIPS:
+        if not on[:, x0:x1].any():
+            continue
+        edges = ((x1, 1), (x0 - 1, -1)) if x0 < W / 2 else ((x0 - 1, -1), (x1, 1))    # the window's side first
+        if any(_goes_on(on, rgb, edge, outward) for edge, outward in edges):
+            return "strip"
+    b0 = xyframe.WINDOW_BAR[0]
+    return "bar" if shape[b0:b0 + 3].any() else None
+
+
+def _zoom(img, flags=cv2.INTER_CUBIC):
+    cx, cy = ZOOM_CENTRE
+    m = np.float32([[ART_ZOOM, 0, cx * (1 - ART_ZOOM)], [0, ART_ZOOM, cy * (1 - ART_ZOOM)]])
+    return cv2.warpAffine(img, m, (W, H), flags=flags, borderMode=cv2.BORDER_REFLECT)
+
+
+def grow_legs(alpha, art, band, cols):
+    """alpha (HxW) grown through the art within cols (x0, x1), from the rows of the SV window bar (band: y0, y1) down
+    to GROW_DOWN px under it: from a leg popping out under the XY window bar, a pixel a step (GROW_STEPS), into art
+    within GROW_TOL of the leg next to it and coloured like an object: across the bar not the sky behind it (OBJECT_SAT,
+    OBJECT_DARK), under it not the water round it either (LEG_SAT, LEG_VAL). The SV window bar lies higher on the art
+    than the XY one: the leg crosses it, and keeps on down to its tip rather than fading into the panel. Runs thinner
+    than STREAK px are dropped (the water's streaks the leg stands in), gaps across it narrower than NOTCH closed (its
+    highlights)."""
+    seeds = alpha > 0.5
+    grown = seeds.copy()
+    rgb = art[..., :3].astype(np.float32)
+    region = np.zeros(grown.shape, bool)
+    region[band[0]:band[1] + GROW_DOWN, cols[0]:cols[1]] = True
+    kernel = np.ones((3, 3), np.float32)
+    _, sat, val = hsv(rgb)
+    fits = ((sat >= LEG_SAT) & (val <= LEG_VAL)) | (val <= OBJECT_DARK)
+    fits[band[0]:band[1]] = ((sat >= OBJECT_SAT) | (val <= OBJECT_DARK))[band[0]:band[1]]
+    for _ in range(GROW_STEPS):
+        g = grown.astype(np.float32)
+        count = cv2.filter2D(g, -1, kernel)
+        mean = np.dstack([cv2.filter2D(rgb[..., c] * g, -1, kernel) for c in range(3)]) / np.maximum(count, 1)[..., None]
+        step = region & ~grown & (count > 0) & (np.abs(rgb - mean).max(-1) <= GROW_TOL) & fits
+        if not step.any():
+            break
+        grown |= step
+
+    def disc(d):
+        return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (d, d))
+    solid = (cv2.morphologyEx(grown.astype(np.uint8), cv2.MORPH_OPEN, disc(STREAK)) > 0) | seeds
+    n, labels = cv2.connectedComponents(solid.astype(np.uint8))
+    held = np.zeros(n, bool)
+    held[np.unique(labels[seeds])] = True
+    held[0] = False
+    legs = held[labels]
+    legs = seeds | (region & (cv2.morphologyEx(legs.astype(np.uint8), cv2.MORPH_CLOSE, disc(NOTCH)) > 0))
+    out = alpha.copy()
+    out[region] = np.maximum(out[region], cv2.GaussianBlur(legs.astype(np.float32), (0, 0), 0.7)[region])
+    return out
+
+
+def popout_layer(card_id, art):
+    """(RGB, alpha) HxW on the Scarlet & Violet card: the art popping out of the XY frame (popout), laid as the art is
+    (ART_ZOOM), carried to the window's art over the strips' own edge lines (BRIDGE), its legs followed across the SV
+    window bar and down over the panel (grow_legs); its colours the art's own."""
+    from . import frame
+    scan = tcg.scan(card_id)
+    shape = popout(scan, (tcg.card(card_id).get("types") or ["Water"])[0]).astype(np.float32)
+    alpha = np.clip(_zoom(shape, cv2.INTER_LINEAR), 0, 1)
+    near = np.zeros(alpha.shape, bool)                   # the border's inner edge, either side
+    near[:, frame.INNER_X0 - 12:frame.INNER_X0 + 6] = near[:, frame.INNER_X1 - 6:frame.INNER_X1 + 12] = True
+    bridged = cv2.dilate((alpha > 0.5).astype(np.uint8), np.ones((1, 2 * BRIDGE + 1), np.uint8)) > 0
+    alpha[near & bridged] = 1.0
+    alpha = grow_legs(alpha, art, (frame.BAR_Y0 - 6, frame.BAR_Y1 + 4), (frame.INNER_X0, frame.INNER_X1))
+    alpha = np.maximum(alpha, fill_holes(alpha > 0.5, HOLE_MAX))
+    alpha = cv2.GaussianBlur(alpha, (0, 0), 0.6)
+    return art[..., :3], alpha
 
 
 def clean_art(card_id):
@@ -162,10 +339,7 @@ def clean_art(card_id):
     mask = xy_print(scan, (tcg.card(card_id).get("types") or ["Water"])[0])
     if f.exists():
         return load_rgba(f), mask
-    art = inpaint.inpaint(scan, mask)
-    cx, cy = ZOOM_CENTRE
-    m = np.float32([[ART_ZOOM, 0, cx * (1 - ART_ZOOM)], [0, ART_ZOOM, cy * (1 - ART_ZOOM)]])
-    art = cv2.warpAffine(art, m, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
+    art = _zoom(inpaint.inpaint(scan, mask))
     art[..., 3] = scan[..., 3]
     save_rgba(art, f)
     return art, mask
@@ -175,4 +349,4 @@ def compose_card(card_id, opts, card=None):
     """-> (RGBA HxW, report): the XY Pokemon-EX set as a Scarlet & Violet ex by compose.py."""
     art, _ = clean_art(card_id)
     return compose.compose(card_id, opts, card=card or read_card(card_id), art=art, panel_contrast=PANEL_CONTRAST,
-                           min_tracking=MIN_TRACKING)
+                           min_tracking=MIN_TRACKING, popout=popout_layer(card_id, art))

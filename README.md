@@ -422,6 +422,14 @@ lower art behind the text), from its own art (`xyex.py`):
 - **The art window laid over the SV one**: the art is zoomed 8.5% about the window's middle, so the XY window (x 53-678
   inside its side strips, y 110-506) fills the SV one (a pixel under the border either side, under the name bar to
   under the window bar) and the XY window's own frame goes under the SV border and bars.
+- **The art over the border**: what ran over the XY frame runs over the SV one, as svp-054's splash runs over its own
+  (`xyex.popout_layer`). The XY window's side strips go under the SV border, so the Pokémon reaching out over them,
+  and a bubble coming in from the card's edge, are set over the border; a shape on a strip counts when it goes on into
+  the art past the strip's edge, not when it is art seen through the strip. A leg over the XY window bar is followed
+  up across the SV one, which lies higher on the art, and down to its tip, through the leg's own colours (not the sky
+  behind it, the water round it or the water's streaks). It all goes over the border, window bar and panel, under the
+  name bar, rule box and words; nothing lying alone on the panel is taken (the art seen through it, bubbles the text
+  and rule box would cut into scraps).
 - **A clean panel and text**: what lay under the XY panel is LaMa's near-flat fill, so the SV panel maps its brightness
   as it is (`compose.panel`'s contrast, 0.8) rather than rank for rank, which stretches that fill into blotches; and
   the effect text is broken as a paragraph (`compose_paragraph`, down to -0.6 px a letter) rather than line by line,
@@ -632,7 +640,7 @@ How it works, module by module:
 - `mecompose.py` - the Mega Evolution layout: art window, portrait, Pokedex line (PokeAPI), the vertical spacing of
   abilities and attacks fitted on 45 me1 cards, flavour text; text drawing is shared with `compose.py`.
 - `xyex.py` - XY Pokémon-EX -> Scarlet & Violet ex: the XY frame matched off the print and LaMa, the art window laid
-  onto the SV one, the card read for `compose.py`.
+  onto the SV one, the art that ran over the XY frame set over the SV one, the card read for `compose.py`.
 - `xyframe.py` / `xycompose.py` - Scarlet & Violet / Mega Evolution ex -> XY Pokémon-EX (`--xy`): the XY frame read
   off XY prints (consensus of the type's prints, their own print masked), the SV print taken off the art, the XY layout
   measured on Greninja-EX XY20 (see XY Pokémon-EX above).

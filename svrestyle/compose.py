@@ -56,6 +56,7 @@ INLINE_SYMBOL_R = 0.78   # the symbol lies inside this share of the icon radius 
 NAME_ICON_R = refs.ICON_R + 1.0                 # Mega Evolution icon over the SV bar's own, covering its rim
 NAME_ICON_CLEAR = refs.ICON_R + 4.5             # the SV icon's glow reaches this far (Mew ex)
 BAR_ROWS = slice(487, 522)
+RULE_ROWS, RULE_COLS = (905, 996), (245, 726)  # the rule box in the common frame (frame.common_frame keys it there)
 
 
 @dataclass
@@ -477,11 +478,13 @@ def _footer(canvas, card, white_text, rarity, shift, keyline, style):
              style.get("copyright_ink", COPYRIGHT_GREY))
 
 
-def compose(card_id, opts, card=None, art=None, panel_contrast=None, min_tracking=None):
+def compose(card_id, opts, card=None, art=None, panel_contrast=None, min_tracking=None, popout=None):
     """-> (RGBA float32 733x1024, report dict). card: read_card's dict, possibly edited (default: read it).
     art: the card's art with its own frame and print taken off (default: the Sword & Shield V's, clean_art; an XY
     Pokemon-EX passes its own, xyex.clean_art). panel_contrast: see panel (default: rank for rank). min_tracking:
-    break effect text as a paragraph (see text_block; default: line by line)."""
+    break effect text as a paragraph (see text_block; default: line by line). popout: (RGB, alpha) HxW of art set over
+    the border, window bar and panel (not the rule box, the name bar or any words), as the art of an XY Pokemon-EX ran
+    over its own frame (xyex.popout_layer)."""
     card = card or read_card(card_id)
     art, clean_report = (art, None) if art is not None else clean_art(card_id)
     printed = (tcg.card(card_id).get("types") or [card["type"]])[0]
@@ -497,6 +500,14 @@ def compose(card_id, opts, card=None, art=None, panel_contrast=None, min_trackin
         fa = fa.copy()
         fa[BAR_ROWS, 28:704] = 0                       # no window bar without a panel to divide from
     canvas[..., :3] = canvas[..., :3] * (1 - fa) + common[..., :3] * fa
+    if popout is not None:                         # over the frame, under the rule box (it keeps its own rows)
+        prgb, pa = popout
+        pa = pa.copy()
+        rule = (slice(RULE_ROWS[0], RULE_ROWS[1]), slice(RULE_COLS[0], RULE_COLS[1]))
+        pa[rule] *= 1 - fa[rule][..., 0]
+        canvas[..., :3] = canvas[..., :3] * (1 - pa[..., None]) + prgb * pa[..., None]
+        with layers.kind("popout"):
+            layers.record(pa)
     bar = frame.name_bar(card["type"])
     ba = bar[..., 3:4] / 255
     canvas[..., :3] = canvas[..., :3] * (1 - ba) + bar[..., :3] * ba

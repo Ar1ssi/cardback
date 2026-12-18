@@ -235,3 +235,60 @@ class FromXY(unittest.TestCase):
         spread = lambda img: float(img.reshape(-1, 3).std(axis=0).mean())   # per channel, over the panel
         self.assertGreater(spread(by_rank), 50)                   # ranks stretch 3 levels of noise over the panel
         self.assertLess(spread(as_is), 3)                         # its brightness as it is keeps it smooth
+
+
+class PopOut(unittest.TestCase):
+    """Art over the XY frame set over the Scarlet & Violet one (xyex.popout_layer)."""
+    H, W = 1024, 733
+
+    def test_a_shape_on_a_strip_must_go_on_into_the_art(self):
+        rgb = np.full((self.H, self.W, 3), 200, np.float32)
+        shape = np.zeros((self.H, self.W), bool)
+        shape[200:220, 40:53] = True                               # on the left strip, up to the window's edge
+        rgb[200:220, 40:53] = (20, 80, 200)
+        self.assertIsNone(xyex._comes_out(shape, rgb))             # the window past it is not like it: art seen
+        rgb[200:220, 53:70] = (25, 85, 205)                        # through the strip; the Pokemon reaching out
+        self.assertEqual(xyex._comes_out(shape, rgb), "strip")     # of the window goes on into it
+        bubble = np.zeros((self.H, self.W), bool)
+        bubble[300:320, 690:706] = True                            # on the right strip, in from the card's edge
+        rgb[300:320, 690:715] = (120, 190, 230)
+        self.assertEqual(xyex._comes_out(bubble, rgb), "strip")
+
+    def test_a_leg_comes_down_out_of_the_window_and_nothing_lies_alone_on_the_panel(self):
+        rgb = np.full((self.H, self.W, 3), 200, np.float32)
+        leg, alone = np.zeros((2, self.H, self.W), bool)
+        b0 = xyframe.WINDOW_BAR[0]
+        leg[b0:b0 + 30, 300:320] = True
+        alone[800:840, 600:690] = True                             # a light of the art seen through the panel
+        self.assertEqual(xyex._comes_out(leg, rgb), "bar")
+        self.assertIsNone(xyex._comes_out(alone, rgb))
+
+    def test_a_leg_crosses_the_sv_window_bar_down_to_its_tip(self):
+        from svrestyle import frame
+        sky, water, blue = (240, 240, 245), (150, 200, 235), (30, 90, 180)
+        art = np.empty((self.H, self.W, 4), np.float32)
+        art[..., 3] = 255
+        band = (frame.BAR_Y0 - 6, frame.BAR_Y1 + 4)
+        art[:band[1], :, :3] = sky                                 # behind the bar: the window's sky
+        art[band[1]:, :, :3] = water                               # under it: the water the panel lies over
+        art[450:570, 300:330, :3] = blue                           # the leg, to its tip
+        art[560:562, 330:380, :3] = blue                           # a streak of the water off it, 2 px
+        alpha = np.zeros((self.H, self.W), np.float32)
+        alpha[530:545, 300:330] = 1                                # where it ran over the XY window bar
+        grown = xyex.grow_legs(alpha, art, band, (frame.INNER_X0, frame.INNER_X1))
+        self.assertGreater(grown[frame.BAR_Y0 + 5:frame.BAR_Y1 - 5, 305:325].min(), 0.9)    # across the SV bar
+        self.assertGreater(grown[560:567, 305:325].min(), 0.9)     # down to its tip
+        self.assertLess(grown[frame.BAR_Y0:frame.BAR_Y1, 340:].max(), 0.1)                  # not the sky
+        self.assertLess(grown[575:, :].max(), 0.1)                 # not the water under its tip
+        self.assertLess(grown[560:562, 345:380].max(), 0.1)        # nor the streak
+
+    @unittest.skipUnless(os.environ.get("SVRESTYLE_CACHE"), "needs the scans' cache (SVRESTYLE_CACHE)")
+    def test_ash_greninja_bleeds_over_the_border_and_bar_only(self):
+        from svrestyle import frame
+        art, _ = xyex.clean_art("xyp-XY133")
+        _, alpha = xyex.popout_layer("xyp-XY133", art)
+        on = alpha > 0.5
+        self.assertGreater(on[100:530, :frame.INNER_X0].sum(), 600)          # its blade, a bubble, a fin: left border
+        self.assertGreater(on[100:560, frame.INNER_X1:].sum(), 1500)         # its arm: the right border
+        self.assertGreater(on[frame.BAR_Y0:frame.BAR_Y1, frame.INNER_X0:frame.INNER_X1].sum(), 2500)  # legs, the bar
+        self.assertEqual(int(on[620:].sum()), 0)                             # no scraps on the panel or the rule box
